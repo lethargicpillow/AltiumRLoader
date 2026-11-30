@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Library</OutputType>
+    <AssemblyName>AltiumLL.NativeProbe</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDynamicLoading>false</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Altium.Dxp.Classes">
+      <HintPath>$(AltiumSystem)\Altium.Dxp.Classes.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Altium.Dxp.Interfaces">
+      <HintPath>$(AltiumSystem)\Altium.Dxp.Interfaces.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
