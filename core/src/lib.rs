@@ -3,3 +3,4 @@ pub mod samacsys;
 pub mod vault;
 pub mod easyeda;
 pub mod catalog;
+pub mod snapmagic;

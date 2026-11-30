@@ -1,11 +1,11 @@
 //! Provider selection and independent results. No implicit credential sharing.
-use crate::{easyeda, samacsys};
+use crate::{easyeda, samacsys, snapmagic};
 use serde::Serialize;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Source { SamacSys, EasyEda }
-pub const ALL: [Source; 2] = [Source::SamacSys, Source::EasyEda];
+pub enum Source { SamacSys, EasyEda, SnapMagic }
+pub const ALL: [Source; 3] = [Source::SamacSys, Source::EasyEda, Source::SnapMagic];
 
 pub fn selection(value: &str) -> Result<Vec<Source>, &'static str> {
     if value == "all" { return Ok(ALL.to_vec()); }
@@ -14,7 +14,8 @@ pub fn selection(value: &str) -> Result<Vec<Source>, &'static str> {
         let source = match v.trim() {
             "samacsys" => Source::SamacSys,
             "easyeda" => Source::EasyEda,
-            _ => return Err("select samacsys, easyeda, comma-separated sources, or all"),
+            "snapmagic" => Source::SnapMagic,
+            _ => return Err("select samacsys, easyeda, snapmagic, comma-separated sources, or all"),
         };
         if !out.contains(&source) { out.push(source); }
     }
@@ -60,12 +61,27 @@ async fn easyeda_search(keyword: &str) -> ResultGroup {
         Err(e) => ResultGroup::failed(Source::EasyEda,e),
     }
 }
+async fn snapmagic_search(keyword: &str) -> ResultGroup {
+    let p = match snapmagic::Provider::new() { Ok(p) => p, Err(e) => return ResultGroup::failed(Source::SnapMagic,e) };
+    match p.search(keyword).await {
+        Ok(rows) => ResultGroup { source:Source::SnapMagic,total:None,error:None,
+            items:rows.into_iter().map(|r| Hit { source:Source::SnapMagic,id:r.id,mpn:r.mpn,
+                manufacturer:r.manufacturer,description:r.description,package:r.package,
+                ecad:match (r.symbol,r.footprint) {
+                    (Some(true),Some(true)) => Some(true),
+                    (Some(false),_) | (_,Some(false)) => Some(false),
+                    _ => None,
+                },model_3d:r.model_3d }).collect() },
+        Err(e) => ResultGroup::failed(Source::SnapMagic,e),
+    }
+}
 pub async fn search(sources: &[Source], keyword: &str, account: Option<&samacsys::Credentials>) -> Vec<ResultGroup> {
-    let (s,e) = tokio::join!(
+    let (s,e,m) = tokio::join!(
         async { if sources.contains(&Source::SamacSys) { Some(samacsys_search(keyword,account).await) } else { None } },
-        async { if sources.contains(&Source::EasyEda) { Some(easyeda_search(keyword).await) } else { None } }
+        async { if sources.contains(&Source::EasyEda) { Some(easyeda_search(keyword).await) } else { None } },
+        async { if sources.contains(&Source::SnapMagic) { Some(snapmagic_search(keyword).await) } else { None } }
     );
-    [s,e].into_iter().flatten().collect()
+    [s,e,m].into_iter().flatten().collect()
 }
 #[cfg(test)]
 mod tests {
@@ -73,6 +89,7 @@ mod tests {
     #[test] fn select_sources() {
         assert_eq!(selection("all").unwrap(),ALL);
         assert_eq!(selection("easyeda,easyeda").unwrap(),vec![Source::EasyEda]);
+        assert_eq!(selection("snapmagic,easyeda").unwrap(),vec![Source::SnapMagic,Source::EasyEda]);
         assert!(selection("all,easyeda").is_err());
         assert!(selection("").is_err());
     }

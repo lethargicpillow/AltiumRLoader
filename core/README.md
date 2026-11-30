@@ -25,3 +25,15 @@ cargo run -p altiumrloader-core -- easyeda-fetch C12345 .\easyeda-probe
 ```
 
 Use an actual C-number from search. Source selection accepts samacsys, easyeda, comma-separated selections, or all. Results are grouped by source, with independent errors; no SamacSys login prompt during combined search (uses saved credential only). EasyEDA has no access to that credential. Unknown model availability remains null. EasyEDA first page only in combined search; raw JSON download is a probe, not conversion. Endpoints and fields independently implemented after examining [LibrarySearch ModelSearch.cs](https://github.com/a1659746547/LibrarySearch/blob/main/plugin/src/ModelSearch.cs) and [easyeda2altium api.rs](https://github.com/korbin/easyeda2altium/blob/main/src/easyeda/api.rs). These are unofficial APIs; live compatibility not established. Native panel checkboxes and actual ECAD conversion remain pending.
+
+## SnapMagic experimental search
+
+```powershell
+cargo run -p altiumrloader-core -- catalog-search snapmagic NE555DR
+cargo run -p altiumrloader-core -- catalog-search easyeda,snapmagic NE555DR
+cargo run -p altiumrloader-core -- catalog-search all NE555DR
+```
+
+No SnapMagic account needed for this observed public search flow. It obtains an anonymous CSRF cookie from the login page and submits the search form to the same fixed HTTPS origin. No cookies persisted, no redirects, no CAPTCHA or access-control bypass. If denied or changed, the provider reports an independent error. Response schema is based on the public [datasheet-cli reference](https://github.com/akiselev/datasheet-cli/blob/master/apps/datasheet-cli/src/snapeda.rs) (inspected blob 75fa3c203a53f20e8330f1a84c59892357546cfe). Official partner API access is separately available by request at https://api.snapeda.com/get-api/. This is not a documented public API contract or a verified live response. Search flags are reported as unknown when absent, and the provider total is unknown. Maximum 100 displayed results; no automatic pagination.
+
+Native Altium download, account login, secure session lifecycle, and library validation are NOT implemented. The reference shows an authenticated download-component endpoint returning a download URL; we must validate live login, artifact hosts and response types before using it. Do not forward SamacSys credentials to SnapMagic.
