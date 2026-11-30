@@ -24,7 +24,7 @@ pub enum Error {
     #[error("response exceeds size limit")] TooLarge,
     #[error("unexpected response format")] Format,
     #[error("login was not confirmed")] Login,
-    #[error("provider rejected download")] Download,
+    #[error("provider rejected download: {0}")] Download(&'static str),
     #[error("download host not approved")] DownloadHost,
 }
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub struct Candidate {
     pub symbol: Option<bool>,
     pub footprint: Option<bool>,
     pub model_3d: Option<bool>,
+    pub symbol_model_id: Option<u64>,
 }
 #[derive(Deserialize)]
 struct SearchResponse { results: Vec<Row> }
@@ -50,6 +51,7 @@ struct Row {
     #[serde(default)] has_symbol: Value,
     #[serde(default)] has_footprint: Value,
     #[serde(default)] has_3d: Value,
+    #[serde(default)] te_param: Value,
 }
 pub struct Provider { client: Client }
 // Session cookies are never serialized, logged, or saved. No Debug implementation.
@@ -128,7 +130,16 @@ impl Provider {
             .header("Accept","application/json").send().await.map_err(network)?;
         check_status(&info)?;
         let info: Value = serde_json::from_slice(&read_body(info).await?).map_err(|_| Error::Format)?;
-        let model = info.get("part_id").and_then(Value::as_u64).filter(|v| *v > 0).ok_or(Error::Format)?;
+        let default_model = info.get("part_id").and_then(positive_id).ok_or(Error::Format)?;
+        // Reference implementation prefers the symbol model in search metadata.
+        // Only accept it from a result with the exact selected unipart ID.
+        let preferred = match self.search(id).await {
+            Ok(rows) => rows.into_iter().find(|r| r.id == id).and_then(|r| r.symbol_model_id),
+            Err(_) => None,
+        };
+        let model = preferred.unwrap_or(default_model);
+        eprintln!("SnapMagic: unipart={id}, detail model={default_model}, search symbol model={}, selected model={model}, format=altium_native",
+            preferred.map(|v| v.to_string()).unwrap_or_else(|| "unavailable".into()));
         let response = self.client.get(format!("https://www.snapeda.com/parts/snapapi/download-component/{model}/{id}/altium_native"))
             .header(COOKIE,session_header(session.csrf.as_str(),Some(session.session.as_str()))?)
             .header("Referer","https://www.snapeda.com/").header("Accept","application/json")
@@ -136,7 +147,7 @@ impl Provider {
         check_status(&response)?;
         let response_bytes = Zeroizing::new(read_body(response).await?);
         let meta: Value = serde_json::from_slice(&response_bytes).map_err(|_| Error::Format)?;
-        if meta.get("error").is_some_and(|e| !e.is_null() && e != &Value::Bool(false) && e.as_str() != Some("")) { return Err(Error::Download); }
+        if let Some(reason) = download_rejection(&meta) { return Err(Error::Download(reason)); }
         let url = artifact_url(meta.get("url").and_then(Value::as_str).ok_or(Error::Format)?)?;
         // No session cookie, referer, or authorization is forwarded to storage.
         // No automatic redirects, including for the artifact.
@@ -215,6 +226,45 @@ fn csrf_cookie(header: &str) -> Option<String> {
         || !value.bytes().all(|b| b.is_ascii_alphanumeric()) { return None; }
     Some(value.to_owned())
 }
+fn positive_id(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse::<u64>().ok()).filter(|n| *n > 0)
+}
+fn symbol_model_id(te_param: &Value) -> Option<u64> {
+    te_param.pointer("/part_images/symbol_id").and_then(positive_id)
+}
+// Only emit constant diagnostic labels; never log raw server error bodies,
+// messages, account information, cookies or signed artifact URLs.
+fn download_rejection(meta: &Value) -> Option<&'static str> {
+    let err = meta.get("error")?;
+    if err.is_null() || err == &Value::Bool(false) || err.as_u64() == Some(0)
+        || err.as_str().is_some_and(|s| s.trim().is_empty() || s.trim() == "0" || s.trim().eq_ignore_ascii_case("false")) {
+        return None;
+    }
+    let mut message = Zeroizing::new(String::new());
+    for value in [Some(err), err.get("message"), err.get("code"), meta.get("message")] {
+        if let Some(s) = value.and_then(Value::as_str) {
+            // Bounded diagnostic classification; raw data never leaves this function.
+            message.extend(s.chars().take(1024).flat_map(char::to_lowercase));
+            message.push(' ');
+        }
+    }
+    let m = message.as_str();
+    if ["rate limit","too many","quota","download limit","daily limit"].iter().any(|s| m.contains(s)) {
+        Some("possible quota or rate limit")
+    } else if ["verify your","verification","confirm your","activate your","email verification"].iter().any(|s| m.contains(s)) {
+        Some("possible account verification required")
+    } else if ["login","log in","logged in","sign in","sign-in","authentication","session expired","unauthenticated"].iter().any(|s| m.contains(s)) {
+        Some("possible login or session required")
+    } else if ["permission","forbidden","not authorized","access denied","subscription","upgrade","premium"].iter().any(|s| m.contains(s)) {
+        Some("possible account permission or subscription restriction")
+    } else if ["not in supported format","unsupported format","format not supported","invalid format","format is not supported"].iter().any(|s| m.contains(s)) {
+        Some("unsupported model format")
+    } else if ["not found","does not exist","not available","no model","no file","invalid part"].iter().any(|s| m.contains(s)) {
+        Some("possible missing model or file")
+    } else {
+        Some("unclassified application error (raw response withheld)")
+    }
+}
 fn flag(v: &Value) -> Option<bool> {
     match v {
         Value::Bool(b) => Some(*b),
@@ -238,6 +288,7 @@ pub fn parse_search(body: &[u8]) -> Result<Vec<Candidate>, Error> {
             id:r.unipart_id,mpn:r.part_number,manufacturer:r.manufacturer,
             description:r.short_description.unwrap_or_default(),package:r.package_type,
             symbol:flag(&r.has_symbol),footprint:flag(&r.has_footprint),model_3d:flag(&r.has_3d),
+            symbol_model_id:symbol_model_id(&r.te_param),
         });
         if rows.len() >= MAX_RESULTS { break; }
     }
@@ -265,6 +316,19 @@ mod tests {
         assert!(session_header("abcdefghijklmnop",Some("0123456789abcdef")).unwrap().is_sensitive());
         assert_eq!(artifact_name(b"PK\x03\x04"),Some("model.zip"));
         assert_eq!(artifact_name(b"<html>"),None);
+    }
+    #[test] fn model_metadata_and_safe_rejections() {
+        use serde_json::json;
+        assert_eq!(symbol_model_id(&json!({"part_images":{"symbol_id":"42"}})),Some(42));
+        assert_eq!(symbol_model_id(&json!({"part_images":{"symbol_id":0}})),None);
+        assert_eq!(symbol_model_id(&json!({})),None);
+        for value in [json!(null),json!(false),json!(0),json!("false"),json!("")] {
+            assert_eq!(download_rejection(&json!({"error":value})),None);
+        }
+        assert_eq!(download_rejection(&json!({"error":"File is not in supported format"})),Some("unsupported model format"));
+        assert_eq!(download_rejection(&json!({"error":true,"message":"Please log in"})),Some("possible login or session required"));
+        assert_eq!(download_rejection(&json!({"error":"private@example.invalid secret"})),Some("unclassified application error (raw response withheld)"));
+        assert_eq!(download_rejection(&json!({"error":"Daily download limit reached"})),Some("possible quota or rate limit"));
     }
     #[test] fn result_schema_and_unknown_flags() {
         let data = br#"{"results":[{"unipart_id":"12","part_number":"ABC","manufacturer":"M","has_symbol":true,"has_footprint":"1","has_3d":0},{"unipart_id":"13","part_number":"DEF","manufacturer":"N"},{"unipart_id":"12","part_number":"ABC","manufacturer":"M"}]}"#;
