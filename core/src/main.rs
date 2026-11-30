@@ -6,10 +6,10 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
-    use altiumrloader_core::{samacsys::{Credentials, Provider}, vault, catalog, easyeda};
+    use altiumrloader_core::{samacsys::{Credentials, Provider}, vault, catalog, easyeda, snapmagic};
     use std::{error::Error, io::{self, Write}, path::Path};
 
-    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  logout";
+    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
 
     fn prompt() -> Result<Credentials, Box<dyn Error>> {
         print!("SamacSys email: ");
@@ -46,6 +46,24 @@ mod probe {
                 let groups = catalog::search(&sources, &args[2], account.as_ref()).await;
                 println!("{}", serde_json::to_string_pretty(&groups)?);
                 if groups.iter().all(|g| g.error.is_some()) { return Err("all selected providers failed".into()); }
+            }
+            Some("snapmagic-fetch") if args.len() == 3 => {
+                let dir = Path::new(&args[2]);
+                if dir.exists() { return Err("choose a new output directory".into()); }
+                print!("SnapMagic email/username: ");
+                io::stdout().flush()?;
+                let mut username = String::new();
+                io::stdin().read_line(&mut username)?;
+                let password = zeroize::Zeroizing::new(rpassword::prompt_password("SnapMagic password: ")?);
+                let p = snapmagic::Provider::new()?;
+                let session = p.login(username.trim(),password.as_str()).await?;
+                drop(password);
+                eprintln!("Login response accepted; requesting native model.");
+                let artifact = p.fetch_altium(&session,&args[1]).await?;
+                std::fs::create_dir(dir)?;
+                std::fs::OpenOptions::new().write(true).create_new(true)
+                    .open(dir.join(artifact.filename))?.write_all(&artifact.bytes)?;
+                println!("Downloaded {} ({} bytes); format signature only, not yet imported.", artifact.filename, artifact.bytes.len());
             }
             Some("easyeda-fetch") if args.len() == 3 => {
                 let p = easyeda::Provider::new()?;

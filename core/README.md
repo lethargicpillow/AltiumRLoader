@@ -36,4 +36,10 @@ cargo run -p altiumrloader-core -- catalog-search all NE555DR
 
 No SnapMagic account needed for this observed public search flow. It obtains an anonymous CSRF cookie from the login page and submits the search form to the same fixed HTTPS origin. No cookies persisted, no redirects, no CAPTCHA or access-control bypass. If denied or changed, the provider reports an independent error. Response schema is based on the public [datasheet-cli reference](https://github.com/akiselev/datasheet-cli/blob/master/apps/datasheet-cli/src/snapeda.rs) (inspected blob 75fa3c203a53f20e8330f1a84c59892357546cfe). Official partner API access is separately available by request at https://api.snapeda.com/get-api/. This is not a documented public API contract or a verified live response. Search flags are reported as unknown when absent, and the provider total is unknown. Maximum 100 displayed results; no automatic pagination.
 
-Native Altium download, account login, secure session lifecycle, and library validation are NOT implemented. The reference shows an authenticated download-component endpoint returning a download URL; we must validate live login, artifact hosts and response types before using it. Do not forward SamacSys credentials to SnapMagic.
+Native Altium download probe:
+
+```powershell
+cargo run -p altiumrloader-core -- snapmagic-fetch 44432 .\snapmagic-probe
+```
+
+Prompts for a separate SnapMagic account, keeps password and session cookies only in memory, and accepts no redirects except a validated login response (not followed). No browser cookie extraction or persistence. Resolves model ID from unipart ID. Allows artifact download only from the exact observed HTTPS S3 bucket `snapeda.s3.amazonaws.com`; if the actual provider uses another host, report the generic error for further verification. Signed URL and cookies are never printed. Saves raw ZIP or CFB with fixed filename, capped at 64 MiB. No extraction, native library type detection, STEP verification, import, persistent login or server-side logout yet. Live compatibility is unverified. Do not forward SamacSys credentials to SnapMagic.

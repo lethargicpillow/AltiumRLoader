@@ -1,6 +1,6 @@
 //! Experimental public SnapMagic search, based on the observed web client
-//! contract (not the provisioned partner API). No account or download yet.
-use reqwest::{Client, Response, header::{HeaderValue, COOKIE, SET_COOKIE}};
+//! contract (not the provisioned partner API). Session-only download probe.
+use reqwest::{Client, Response, Url, header::{HeaderValue, COOKIE, SET_COOKIE, LOCATION}};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
@@ -22,7 +22,10 @@ pub enum Error {
     #[error("redirect rejected")] Redirect,
     #[error("public search token unavailable")] Csrf,
     #[error("response exceeds size limit")] TooLarge,
-    #[error("unexpected search response format")] Format,
+    #[error("unexpected response format")] Format,
+    #[error("login was not confirmed")] Login,
+    #[error("provider rejected download")] Download,
+    #[error("download host not approved")] DownloadHost,
 }
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Candidate {
@@ -49,6 +52,10 @@ struct Row {
     #[serde(default)] has_3d: Value,
 }
 pub struct Provider { client: Client }
+// Session cookies are never serialized, logged, or saved. No Debug implementation.
+pub struct Session { csrf: Zeroizing<String>, session: Zeroizing<String> }
+
+pub struct Artifact { pub filename: &'static str, pub bytes: Vec<u8> }
 impl Provider {
     pub fn new() -> Result<Self, Error> {
         Ok(Self { client: Client::builder()
@@ -86,6 +93,59 @@ impl Provider {
         check_status(&response)?;
         parse_search(&read_body(response).await?)
     }
+
+    // Observed Django form login. A redirect alone is NOT proof of login.
+    // Accept a fresh session cookie only on a same-origin home redirect.
+    pub async fn login(&self, username: &str, password: &str) -> Result<Session, Error> {
+        if username.trim().is_empty() || username.len() > 320 || password.is_empty()
+            || password.len() > 4096 || username.chars().any(char::is_control)
+            || password.chars().any(char::is_control) { return Err(Error::Input); }
+        let page = self.client.get(LOGIN).send().await.map_err(network)?;
+        check_status(&page)?;
+        let csrf = Zeroizing::new(response_cookie(&page, "csrftoken").ok_or(Error::Csrf)?);
+        let anon = response_cookie(&page, "sessionid").map(Zeroizing::new);
+        read_body(page).await?;
+        let cookie = session_header(csrf.as_str(), anon.as_deref().map(String::as_str))?;
+        let response = self.client.post(LOGIN).header(COOKIE,cookie)
+            .header("Referer", LOGIN).header("Origin","https://www.snapeda.com")
+            .form(&[("csrfmiddlewaretoken",csrf.as_str()),("username",username),("password",password)])
+            .send().await.map_err(network)?;
+        if !matches!(response.status().as_u16(),301|302|303) {
+            if !response.status().is_success() { check_status(&response)?; }
+            return Err(Error::Login);
+        }
+        let target = response.headers().get(LOCATION).and_then(|v| v.to_str().ok()).ok_or(Error::Login)?;
+        if !valid_login_target(target) { return Err(Error::Login); }
+        let session = Zeroizing::new(response_cookie(&response,"sessionid").ok_or(Error::Login)?);
+        if anon.as_ref().is_some_and(|a| a.as_str() == session.as_str()) { return Err(Error::Login); }
+        let fresh_csrf = response_cookie(&response,"csrftoken").map(Zeroizing::new).unwrap_or(csrf);
+        Ok(Session { csrf:fresh_csrf, session })
+    }
+    pub async fn fetch_altium(&self, session: &Session, id: &str) -> Result<Artifact, Error> {
+        validate_id(id)?;
+        // Resolve the provider's model ID from the selected unipart ID, not MPN.
+        let info = self.client.get(format!("https://www.snapeda.com/api/get_part_for_unipart/{id}"))
+            .header("Accept","application/json").send().await.map_err(network)?;
+        check_status(&info)?;
+        let info: Value = serde_json::from_slice(&read_body(info).await?).map_err(|_| Error::Format)?;
+        let model = info.get("part_id").and_then(Value::as_u64).filter(|v| *v > 0).ok_or(Error::Format)?;
+        let response = self.client.get(format!("https://www.snapeda.com/parts/snapapi/download-component/{model}/{id}/altium_native"))
+            .header(COOKIE,session_header(session.csrf.as_str(),Some(session.session.as_str()))?)
+            .header("Referer","https://www.snapeda.com/").header("Accept","application/json")
+            .send().await.map_err(network)?;
+        check_status(&response)?;
+        let response_bytes = Zeroizing::new(read_body(response).await?);
+        let meta: Value = serde_json::from_slice(&response_bytes).map_err(|_| Error::Format)?;
+        if meta.get("error").is_some_and(|e| !e.is_null() && e != &Value::Bool(false) && e.as_str() != Some("")) { return Err(Error::Download); }
+        let url = artifact_url(meta.get("url").and_then(Value::as_str).ok_or(Error::Format)?)?;
+        // No session cookie, referer, or authorization is forwarded to storage.
+        // No automatic redirects, including for the artifact.
+        let response = self.client.get(url).send().await.map_err(network)?;
+        check_status(&response)?;
+        let bytes = read_limited(response, 64 * 1024 * 1024).await?;
+        let filename = artifact_name(&bytes).ok_or(Error::Format)?;
+        Ok(Artifact { filename, bytes })
+    }
 }
 fn network(err: reqwest::Error) -> Error {
     if err.is_timeout() { Error::Timeout } else { Error::Network }
@@ -95,14 +155,57 @@ fn check_status(r: &Response) -> Result<(), Error> {
     else if r.status().is_redirection() { Err(Error::Redirect) }
     else { Err(Error::Http(r.status().as_u16())) }
 }
-async fn read_body(mut r: Response) -> Result<Vec<u8>, Error> {
-    if r.content_length().is_some_and(|n| n > MAX_BODY as u64) { return Err(Error::TooLarge); }
+async fn read_body(r: Response) -> Result<Vec<u8>, Error> { read_limited(r, MAX_BODY).await }
+async fn read_limited(mut r: Response, limit: usize) -> Result<Vec<u8>, Error> {
+    if r.content_length().is_some_and(|n| n > limit as u64) { return Err(Error::TooLarge); }
     let mut data = Vec::new();
     while let Some(chunk) = r.chunk().await.map_err(network)? {
-        if chunk.len() > MAX_BODY.saturating_sub(data.len()) { return Err(Error::TooLarge); }
+        if chunk.len() > limit.saturating_sub(data.len()) { return Err(Error::TooLarge); }
         data.extend_from_slice(&chunk);
     }
     Ok(data)
+}
+fn validate_id(id: &str) -> Result<(), Error> {
+    if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) { Err(Error::Input) } else { Ok(()) }
+}
+fn response_cookie(r: &Response, name: &str) -> Option<String> {
+    r.headers().get_all(SET_COOKIE).iter().filter_map(|v| v.to_str().ok())
+        .find_map(|v| named_cookie(v,name))
+}
+fn named_cookie(header: &str, key: &str) -> Option<String> {
+    let (name,value) = header.split(';').next()?.trim().split_once('=')?;
+    if name != key || !(16..=128).contains(&value.len())
+        || !value.bytes().all(|b| b.is_ascii_alphanumeric()) { return None; }
+    Some(value.to_owned())
+}
+fn session_header(csrf: &str, session: Option<&str>) -> Result<HeaderValue, Error> {
+    let raw = Zeroizing::new(match session {
+        Some(s) => format!("csrftoken={csrf}; sessionid={s}"),
+        None => format!("csrftoken={csrf}"),
+    });
+    let mut value = HeaderValue::from_str(raw.as_str()).map_err(|_| Error::Csrf)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+fn valid_login_target(target: &str) -> bool {
+    let Ok(base) = Url::parse(LOGIN) else { return false; };
+    let Ok(url) = base.join(target) else { return false; };
+    url.scheme()=="https" && url.host_str()==Some("www.snapeda.com")
+        && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+        && matches!(url.path(),"/home/"|"/home"|"/")
+}
+fn artifact_url(raw: &str) -> Result<Url, Error> {
+    let url = Url::parse(raw).map_err(|_| Error::DownloadHost)?;
+    // Exact bucket observed in reference docs; expand only on evidence.
+    if url.scheme() != "https" || url.host_str() != Some("snapeda.s3.amazonaws.com")
+        || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
+        || url.fragment().is_some() { return Err(Error::DownloadHost); }
+    Ok(url)
+}
+fn artifact_name(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"PK\x03\x04") { Some("model.zip") }
+    else if bytes.starts_with(&[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]) { Some("model.cfb") }
+    else { None }
 }
 // Only recognize the cookie's exact name, not an attribute or a substring.
 fn csrf_cookie(header: &str) -> Option<String> {
@@ -150,6 +253,18 @@ mod tests {
         for invalid in ["othercsrftoken=0123456789abcdef","other=x; csrftoken=0123456789abcdef","csrftoken=abc","csrftoken=0123456789abcd=; Path=/","csrftoken=0123456789abcd\\r\\n"] {
             assert!(csrf_cookie(invalid).is_none());
         }
+    }
+    #[test] fn session_and_artifact_boundaries() {
+        assert!(valid_login_target("/home/"));
+        assert!(!valid_login_target("https://evil.invalid/home/"));
+        assert!(!valid_login_target("/account/login/"));
+        assert!(artifact_url("https://snapeda.s3.amazonaws.com/media/model.zip?signature=test").is_ok());
+        for url in ["http://snapeda.s3.amazonaws.com/model.zip", "https://snapeda.s3.amazonaws.com.evil.invalid/model.zip", "https://user@snapeda.s3.amazonaws.com/model.zip", "https://127.0.0.1/model.zip"] {
+            assert!(artifact_url(url).is_err());
+        }
+        assert!(session_header("abcdefghijklmnop",Some("0123456789abcdef")).unwrap().is_sensitive());
+        assert_eq!(artifact_name(b"PK\x03\x04"),Some("model.zip"));
+        assert_eq!(artifact_name(b"<html>"),None);
     }
     #[test] fn result_schema_and_unknown_flags() {
         let data = br#"{"results":[{"unipart_id":"12","part_number":"ABC","manufacturer":"M","has_symbol":true,"has_footprint":"1","has_3d":0},{"unipart_id":"13","part_number":"DEF","manufacturer":"N"},{"unipart_id":"12","part_number":"ABC","manufacturer":"M"}]}"#;
