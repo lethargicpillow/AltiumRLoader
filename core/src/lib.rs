@@ -1,3 +1,5 @@
 pub mod samacsys;
 #[cfg(windows)]
 pub mod vault;
+pub mod easyeda;
+pub mod catalog;
