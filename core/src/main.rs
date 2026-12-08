@@ -9,7 +9,7 @@ mod probe {
     use altiumrloader_core::{samacsys::{Credentials, Provider}, vault, catalog, easyeda, snapmagic};
     use std::{error::Error, io::{self, Write}, path::Path};
 
-    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  samacsys-diagnose-search KEYWORDS\n  catalog-preview SOURCE ID MPN MANUFACTURER\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
+    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  samacsys-diagnose-search KEYWORDS\n  samacsys-import PART_ID NEW_DIRECTORY\n  catalog-preview SOURCE ID MPN MANUFACTURER\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
 
     fn prompt() -> Result<Credentials, Box<dyn Error>> {
         print!("SamacSys email: ");
@@ -44,6 +44,26 @@ mod probe {
                 let c = vault::load()?.ok_or("SamacSys login required; run login --remember")?;
                 let report = p.diagnose_search(&c, &args[1]).await?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            Some("samacsys-import") if args.len() == 3 => {
+                // UI worker is strictly noninteractive. Never prompt for a
+                // password when stdin belongs to the Altium host.
+                let dir=Path::new(&args[2]);
+                if dir.exists(){return Err("choose a new output directory".into());}
+                let p=Provider::new()?;
+                let c=vault::load()?.ok_or("SamacSys login required")?;
+                let cb=p.cb(&c,&args[1],false).await?;
+                let model=altiumrloader_core::cb::parse(&cb)?;
+                let step=if model.footprint.step.is_some(){Some(p.step(&c,&args[1]).await?)}else{None};
+                let json=serde_json::to_vec(&model)?;
+                std::fs::create_dir(dir)?;
+                let write=|name:&str,bytes:&[u8]|->io::Result<()>{
+                    std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(name))?.write_all(bytes)
+                };
+                write("model.cb",&cb)?;
+                if let Some(ref bytes)=step{write("model.step",bytes)?;}
+                write("model.json",&json)?;
+                println!("{}",serde_json::json!({"ok":true,"step":step.is_some()}));
             }
             Some("catalog-search") if args.len() == 3 => {
                 let sources = catalog::selection(&args[1])?;

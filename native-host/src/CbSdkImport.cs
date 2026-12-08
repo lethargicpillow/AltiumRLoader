@@ -100,7 +100,23 @@ namespace AltiumRLoaderHost
         private static Sch.ISch_BasicContainer NewSch(Sch.ISch_ServerInterface server,Sch.TObjectId id) =>
             Need(Sch.ISch_ServerInterfaceHelper.SchObjectFactory(server,id,Sch.TObjectCreationMode.eCreate_Default),"schematic primitive "+id);
 
-        private static string Import(JsonElement model, string stepSource)
+        internal static string ImportForProject(string source,string destination,string stem,string expectedMpn)
+        {
+            using var stream=File.OpenRead(source);
+            if(stream.Length<=0||stream.Length>JsonLimit)throw new InvalidDataException("CB JSON size outside limits.");
+            byte[] data=new byte[checked((int)stream.Length)];stream.ReadExactly(data);
+            using var document=JsonDocument.Parse(data,new JsonDocumentOptions{MaxDepth=32});
+            var model=document.RootElement;
+            string symbol=Text(model.GetProperty("symbol"),"name",true);
+            if(!string.Equals(symbol,expectedMpn,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("CB symbol reference differs from selected MPN: "+symbol);
+            if(symbol.IndexOfAny(new[]{'|','=','\r','\n'})>=0)
+                throw new InvalidDataException("Invalid placement reference.");
+            Import(model,Path.Combine(Path.GetDirectoryName(source),"model.step"),destination,stem);
+            return symbol;
+        }
+
+        private static string Import(JsonElement model, string stepSource,string destination=null,string stem="model")
         {
             if (model.GetProperty("schema_version").GetInt32()!=1) throw new InvalidDataException("Unsupported CB schema.");
             var fp = model.GetProperty("footprint");
@@ -173,6 +189,7 @@ namespace AltiumRLoaderHost
             var step=fp.GetProperty("step");
             bool declared=step.ValueKind!=JsonValueKind.Null;
             bool useStep=declared && File.Exists(stepSource);
+            if(destination!=null && declared && !useStep)throw new InvalidDataException("Declared STEP is missing.");
             if(declared){
                 Vector(step,"rotation_deg",3,360000); Vector(step,"translation_mm",3,2000);
             }
@@ -190,11 +207,12 @@ namespace AltiumRLoaderHost
             // If servers are unavailable, fail before creating output.
             var pcb=Need(Pcb.GlobalVars.PCBServer,"PCB server (open a disposable PCB document first)");
             var sch=Need(Sch.GlobalVars.SchServer,"SCH server (open a disposable schematic first)");
-            string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads",
+            string dir=destination??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads",
                 "AltiumRLoader-CB-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
+            if(Directory.Exists(dir))throw new IOException("Library output directory already exists.");
             Directory.CreateDirectory(dir);
-            string pcbPath=Path.Combine(dir,"model.PcbLib");
-            string schPath=Path.Combine(dir,"model.SchLib");
+            string pcbPath=Path.Combine(dir,stem+".PcbLib");
+            string schPath=Path.Combine(dir,stem+".SchLib");
             string stepPath=Path.Combine(dir,"model.step");
             if(useStep) File.WriteAllBytes(stepPath,stepBytes);
             Trace.Write("CB SDK test output: "+dir);

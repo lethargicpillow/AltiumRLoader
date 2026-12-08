@@ -111,16 +111,33 @@ namespace AltiumRLoaderHost
         public LoaderPanelView() : base(new LoaderForm(), LoaderModule.ModuleName, LoaderModule.ModuleName) { }
     }
 
+
+    internal sealed class PanelActionButton:Button
+    {
+        internal bool Dark {get;set;}
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if(Enabled||!Dark)return;
+            using var fill=new SolidBrush(Color.FromArgb(49,49,49));
+            using var border=new Pen(Color.FromArgb(76,76,76));
+            e.Graphics.FillRectangle(fill,ClientRectangle);
+            if(Width>1&&Height>1)e.Graphics.DrawRectangle(border,0,0,Width-1,Height-1);
+            TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Color.FromArgb(155,155,155),
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        }
+    }
+
     public sealed class LoaderForm : ServerPanelForm
     {
         private readonly TextBox query = new TextBox { Dock = DockStyle.Fill };
         private readonly CheckBox samac = new CheckBox { Text = "SamacSys", AutoSize = true, Checked = true };
         private readonly CheckBox easy = new CheckBox { Text = "EasyEDA", AutoSize = true };
         private readonly CheckBox snap = new CheckBox { Text = "SnapMagic", AutoSize = true };
-        private readonly Button search = new Button { Text = "Search", AutoSize = true };
-        private readonly Button fetch = new Button { Text = "Download model", AutoSize = true, Enabled = false };
-        private readonly Button place = new Button { Text = "Add to design", AutoSize = true, Enabled = false };
-        private readonly Button cancel = new Button { Text = "Cancel", AutoSize = true, Enabled = false };
+        private readonly Button search = new PanelActionButton { Text = "Search", AutoSize = true };
+        private readonly Button fetch = new PanelActionButton { Text = "Download IntLib", AutoSize = true, Enabled = false, Visible=false };
+        private readonly Button place = new PanelActionButton { Text = "Add to design", AutoSize = true, Enabled = false };
+        private readonly Button cancel = new PanelActionButton { Text = "Cancel", AutoSize = true, Enabled = false };
         private readonly DataGridView results = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BorderStyle = BorderStyle.None, AutoGenerateColumns = false };
         private readonly Label details = new Label { Dock=DockStyle.Fill, AutoEllipsis=true, Padding=new Padding(6), TextAlign=ContentAlignment.TopLeft };
         private readonly TextBox reference = new TextBox { Dock = DockStyle.Fill };
@@ -128,6 +145,7 @@ namespace AltiumRLoaderHost
         private readonly ToolTip tips=new ToolTip();
         private readonly List<Button> navButtons=new List<Button>();
         private int currentPage;
+        private readonly TextBox archivePath=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,BorderStyle=BorderStyle.FixedSingle};
         private CancellationTokenSource pending;
         private CapturedLibrary captured;
         private bool placing;
@@ -136,7 +154,7 @@ namespace AltiumRLoaderHost
         private CancellationTokenSource previewPending;
         private readonly PictureBox[] pictures = new PictureBox[3];
         private readonly Label[] previewStates = new Label[3];
-        private readonly Button moreInfo = new Button { Text = "More information", AutoSize = true, Enabled = false };
+        private readonly Button moreInfo = new PanelActionButton { Text = "More information", AutoSize = true, Enabled = false };
         private readonly ComboBox theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private Hit SelectedHit => results.SelectedRows.Count == 1 ? results.SelectedRows[0].Tag as Hit : null;
 
@@ -152,10 +170,10 @@ namespace AltiumRLoaderHost
             Width = 430; Height = 650;
             AutoScaleMode = AutoScaleMode.Font;
             Font = SystemFonts.MessageBoxFont;
-            var shell = new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=2, Padding=new Padding(6,6,6,14), Margin=Padding.Empty };
+            var shell = new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=2, Padding=new Padding(6,6,6,10), Margin=Padding.Empty };
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            shell.RowStyles.Add(new RowStyle(SizeType.Absolute,Math.Max(76,Font.Height*4+12)));
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute,Math.Max(64,Font.Height*3+22)));
             Controls.Add(shell);
             var pages = new Panel { Dock = DockStyle.Fill };
             shell.Controls.Add(pages,0,0);
@@ -170,8 +188,8 @@ namespace AltiumRLoaderHost
             {
                 int index=i;
                 navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
-                var button = new Button { Text=new[]{"Components","Settings","Help"}[i], Dock=DockStyle.Fill,
-                    AutoSize=false,MinimumSize=Size.Empty,Margin=new Padding(2),Padding=new Padding(0,2,0,2),
+                var button = new PanelActionButton { Text=new[]{"Components","Settings","Help"}[i], Dock=DockStyle.Fill,
+                    AutoSize=false,MinimumSize=Size.Empty,Margin=new Padding(2),Padding=new Padding(0,1,0,1),
                     TextImageRelation=TextImageRelation.ImageAboveText,TextAlign=ContentAlignment.MiddleCenter,ImageAlign=ContentAlignment.MiddleCenter };
                 navButtons.Add(button);
                 button.Click += (_,_) => { currentPage=index; for(int j=0;j<3;j++) pageList[j].Visible=j==index; pageList[index].BringToFront(); RefreshNavigation(); };
@@ -209,6 +227,7 @@ namespace AltiumRLoaderHost
             layout.Controls.Add(results,0,3);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             actions.Controls.AddRange(new Control[]{moreInfo,fetch,place});
+            foreach(var button in new[]{search,cancel,moreInfo,fetch,place}) {button.MinimumSize=new Size(0,Math.Max(30,Font.Height+12));button.Padding=new Padding(8,0,8,0);}
             layout.Controls.Add(actions,0,4);
             layout.Controls.Add(details,0,5);
             var previews = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
@@ -258,6 +277,27 @@ namespace AltiumRLoaderHost
             settingsLayout.Controls.Add(new Label {Text="SamacSys: saved account in Windows Credential Manager.\r\nSnapMagic: saved browser profile.\r\nEasyEDA: catalog search.",AutoSize=true,MaximumSize=new Size(350,0)});
             settingsLayout.Controls.Add(new Label{Text="Diagnostics / SDK test",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
             settingsLayout.Controls.Add(refLine);
+            settingsLayout.Controls.Add(new Label{Text="SamacSys archive",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
+            archivePath.Text=ReadArchiveRoot();
+            settingsLayout.Controls.Add(archivePath);
+            var archiveActions=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true};
+            var changeArchive=new PanelActionButton{Text="Change folder",AutoSize=true,MinimumSize=new Size(0,30)};
+            var openArchive=new PanelActionButton{Text="Open archive",AutoSize=true,MinimumSize=new Size(0,30)};
+            changeArchive.Click+=(_,_)=>{
+                if(pending!=null||placing)return;
+                using var dialog=new FolderBrowserDialog{SelectedPath=archivePath.Text,Description="Select permanent SamacSys component archive"};
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                try{
+                    string dir=Path.GetFullPath(dialog.SelectedPath);
+                    Directory.CreateDirectory(dir);
+                    Directory.CreateDirectory(Path.GetDirectoryName(ArchiveSetting));
+                    File.WriteAllText(ArchiveSetting,dir);
+                    archivePath.Text=dir;
+                }catch(Exception ex){MessageBox.Show(this,ex.Message,"Archive");}
+            };
+            openArchive.Click+=(_,_)=>{try{Directory.CreateDirectory(archivePath.Text);OpenExternal(archivePath.Text);}catch(Exception ex){MessageBox.Show(this,ex.Message,"Archive");}};
+            archiveActions.Controls.AddRange(new Control[]{changeArchive,openArchive});
+            settingsLayout.Controls.Add(archiveActions);
             var importCbTest = new Button { Text = "Import CB JSON (SDK test)", Dock = DockStyle.Top, AutoSize = true };
             importCbTest.Click += (_,_) =>
             {
@@ -276,7 +316,7 @@ namespace AltiumRLoaderHost
             help.Controls.Add(helpLayout);
             helpLayout.Controls.Add(new Label{Text="AltiumRLoader",AutoSize=true,Font=new Font(Font,FontStyle.Bold)},0,0);
             helpLayout.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,
-                Text="COMPONENTS\r\nSelect sources, search and select a result. Click a preview to enlarge.\r\n\r\nSAMACSYS\r\nLive search is available. Native library import is currently verified via Settings / Import CB JSON.\r\n\r\nSNAPMAGIC\r\nDownload Altium IntLib in the provider browser. After capture, use Add to design in a saved PCB project. The exact reference can be adjusted in Settings / Diagnostics.\r\n\r\nEASYEDA\r\nCatalog search only.\r\n\r\nBUILD\r\n"+BuildIdentity.Revision+"\r\n"+BuildIdentity.Assembly.Location+"\r\n"+WorkerDirectory()},0,1);
+                Text="COMPONENTS\r\nSelect sources, search and select a result. Click a preview to enlarge.\r\n\r\nSAMACSYS\r\nActivate a saved schematic in a PCB project, search and click Add to design. CB and declared STEP are downloaded and validated; native libraries are created at their final project paths. The original source files are archived. Check placement and ECO before saving.\r\n\r\nSNAPMAGIC\r\nDownload Altium IntLib in the provider browser. After capture, use Add to design in a saved PCB project. The exact reference can be adjusted in Settings / Diagnostics.\r\n\r\nEASYEDA\r\nCatalog search only.\r\n\r\nBUILD\r\n"+BuildIdentity.Revision+"\r\n"+BuildIdentity.Assembly.Location+"\r\n"+WorkerDirectory()},0,1);
             var helpLinks=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true};
             var docs=new Button{Text="Project README",AutoSize=true};
             docs.Click+=(_,_)=>OpenExternal("https://github.com/lethargicpillow/AltiumRLoader");
@@ -296,9 +336,10 @@ namespace AltiumRLoaderHost
                 if (populating || pending != null) return;
                 SelectionChanged();
             };
-            place.Click += (_,_) => { try { Place(); } catch (Exception ex) { Trace.Write("Placement failed: "+ex.GetType().Name+"; "+ex.Message); Report(ex.Message); } };
+            place.Click += async (_,_) => { if(SelectedHit?.Source=="samac_sys") await Run(ImportSamacAsync); else { try { Place(); } catch (Exception ex) { Trace.Write("Placement failed: "+ex.GetType().Name+"; "+ex.Message); Report(ex.Message); } } };
             Disposed += (_,_) => { pending?.Cancel(); previewPending?.Cancel(); foreach(var p in pictures) { if(p!=null) p.Image?.Dispose(); } foreach(var n in navButtons)n.Image?.Dispose(); tips.Dispose(); theme.Dispose(); };
             Trace.Write("ALL-style panel constructed; " + BuildIdentity.Description);
+            UpdateSelection();
             Report("Ready");
         }
 
@@ -328,13 +369,17 @@ namespace AltiumRLoaderHost
             if(hit==null)details.Text="Select a component to view its description.";
             tips.SetToolTip(details,details.Text);
             moreInfo.Enabled = hit?.Source == "snap_magic";
+            fetch.Visible=hit?.Source=="snap_magic";
             fetch.Enabled = pending == null && hit?.Source == "snap_magic" && hit.Ecad != false;
-            place.Enabled = pending == null && captured != null && ReferenceEquals(captured.Hit,hit)
-                && Path.GetExtension(captured.Path).Equals(".intlib",StringComparison.OrdinalIgnoreCase);
+            place.Enabled = pending == null && !placing && ((hit?.Source=="samac_sys" && hit.Ecad==true)
+                || (captured != null && ReferenceEquals(captured.Hit,hit)
+                && Path.GetExtension(captured.Path).Equals(".intlib",StringComparison.OrdinalIgnoreCase)));
+            if(hit?.Source=="easy_eda")tips.SetToolTip(place,"EasyEDA import is not implemented.");
+            else tips.SetToolTip(place,"Download and place the selected SamacSys component, or place a captured SnapMagic IntLib.");
         }
         private async Task Run(Func<CancellationToken,Task> operation)
         {
-            if (pending != null || IsDisposed) return;
+            if (pending != null || placing || IsDisposed) return;
             using var cts = new CancellationTokenSource();
             pending = cts;
             var before = SelectedHit;
@@ -350,7 +395,7 @@ namespace AltiumRLoaderHost
                     // Ignore transient grid selection notifications during disable/enable.
                     // Restore the exact captured row if the grid lost selection.
                     search.Enabled = results.Enabled = true;
-                    if (captured != null && ReferenceEquals(captured.Hit,before) && SelectedHit == null)
+                    if (before != null && SelectedHit == null)
                     {
                         foreach (DataGridViewRow row in results.Rows)
                             if (ReferenceEquals(row.Tag,before))
@@ -464,6 +509,7 @@ namespace AltiumRLoaderHost
                 button.FlatAppearance.BorderColor=dark?Color.FromArgb(90,90,90):SystemColors.ControlDark;
                 button.BackColor=ReferenceEquals(button,place)?accent:dark?Color.FromArgb(68,68,68):bg;
                 if(ReferenceEquals(button,place)) button.ForeColor=Color.White;
+                if(button is PanelActionButton styled)styled.Dark=dark;
             }
             if(control is CheckBox check) { check.UseVisualStyleBackColor=false; check.FlatStyle=FlatStyle.Flat; }
             if(control is DataGridView grid)
@@ -490,8 +536,9 @@ namespace AltiumRLoaderHost
             }
         }
         private static Bitmap NavigationIcon(int index,Color color){
-            var bitmap=new Bitmap(26,26);
+            var bitmap=new Bitmap(32,32);
             using var g=Graphics.FromImage(bitmap);
+            g.ScaleTransform(32f/26f,32f/26f);
             g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var pen=new Pen(color,1.8f);pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
             if(index==0){
@@ -645,6 +692,135 @@ namespace AltiumRLoaderHost
             }
             if (Hash(destination) != item.Sha256) throw new InvalidDataException("Project library differs from the capture; no overwrite performed.");
             return destination;
+        }
+
+
+        private static string ArchiveSetting=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AltiumRLoader","archive-path.txt");
+        private static string ReadArchiveRoot(){
+            try{
+                if(File.Exists(ArchiveSetting)){
+                    string p=File.ReadAllText(ArchiveSetting).Trim();
+                    if(Path.IsPathFullyQualified(p))return p;
+                }
+            }catch{}
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AltiumRLoader","Archive");
+        }
+
+        private sealed record ImportTarget(string Document,string Project);
+        private static ImportTarget ActiveImportTarget(){
+            var view=GlobalVars.Client.GetCurrentView();var doc=view?.GetOwnerDocument();
+            if(doc==null||doc.GetBeingClosed()||!string.Equals(doc.GetKind(),"SCH",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Activate a saved schematic in a PCB project.");
+            string document=doc.GetFileName();
+            var project=GlobalVars.DXPWorkSpace?.DM_GetDocumentFromPath(document)?.DM_Project();
+            string path=project?.DM_ProjectFullPath();
+            if(!File.Exists(document)||!File.Exists(path)||!string.Equals(Path.GetExtension(path),".PrjPcb",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Save the schematic and PCB project first.");
+            return new ImportTarget(document,path);
+        }
+        private static IDXPProject RequireImportTarget(ImportTarget target){
+            var current=ActiveImportTarget();
+            if(!string.Equals(current.Document,target.Document,StringComparison.OrdinalIgnoreCase)||!string.Equals(current.Project,target.Project,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Active schematic or project changed. No placement performed.");
+            return GlobalVars.DXPWorkSpace.DM_GetDocumentFromPath(target.Document).DM_Project();
+        }
+        private static bool MemberExists(IDXPProject project,string path){
+            bool found=false;
+            for(int i=0;i<project.DM_LogicalDocumentCount();i++){
+                var member=project.DM_LogicalDocuments(i);if(member==null)continue;
+                string other=member.DM_FullPath();
+                if(string.Equals(other,path,StringComparison.OrdinalIgnoreCase))found=true;
+                else if(string.Equals(Path.GetFileName(other),Path.GetFileName(path),StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Different project library already uses "+Path.GetFileName(path));
+            }
+            return found;
+        }
+        private static void AttachSource(IDXPProject project,string path){
+            if(MemberExists(project,path))return;
+            project.DM_AddSourceDocument(path);
+            if(!MemberExists(project,path))
+                throw new InvalidOperationException("Project membership not confirmed: "+Path.GetFileName(path));
+        }
+        private static string SourceDigest(string dir){
+            var cb=Path.Combine(dir,"model.cb");var json=Path.Combine(dir,"model.json");var step=Path.Combine(dir,"model.step");
+            if(!File.Exists(cb)||!File.Exists(json))throw new InvalidDataException("Incomplete SamacSys acquisition.");
+            foreach(var path in new[]{cb,json,step})if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
+                throw new InvalidDataException("Unexpected redirected archive file.");
+            // Include the parser output: a future schema change cannot reuse
+            // an older incompatible intermediate representation.
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.ASCII.GetBytes(Hash(cb)+Hash(json)+(File.Exists(step)?Hash(step):"-"))));
+        }
+        private async Task ImportSamacAsync(CancellationToken token){
+            var hit=SelectedHit;
+            if(hit?.Source!="samac_sys"||hit.Ecad!=true)return;
+            var target=ActiveImportTarget();
+            if(string.IsNullOrWhiteSpace(hit.Id)||hit.Id.Length>20||!hit.Id.All(c=>c>='0'&&c<='9'))
+                throw new InvalidDataException("Invalid SamacSys ID.");
+            string root=Path.Combine(archivePath.Text,"SamacSys",hit.Id);
+            Directory.CreateDirectory(root);
+            string staging=Path.Combine(root,"incoming-"+Guid.NewGuid().ToString("N"));
+            Report("SamacSys: downloading CB and declared STEP...");
+            var result=await RunWorker("altiumrloader-core.exe",new[]{"samacsys-import",hit.Id,staging},TimeSpan.FromMinutes(3),token);
+            token.ThrowIfCancellationRequested();
+            if(IsDisposed)return;
+            if(result.Exit!=0)throw new InvalidOperationException("SamacSys acquisition failed (account, network, CB or STEP).");
+            using(var reply=JsonDocument.Parse(result.Output)){
+                if(!reply.RootElement.GetProperty("ok").GetBoolean()||
+                    reply.RootElement.GetProperty("step").GetBoolean()!=File.Exists(Path.Combine(staging,"model.step")))
+                    throw new InvalidDataException("Incomplete SamacSys worker response.");
+            }
+            string digest=SourceDigest(staging);
+            string archived=Path.Combine(root,digest);
+            if(Directory.Exists(archived)){
+                if(SourceDigest(archived)!=digest)throw new InvalidDataException("Archive differs from download; not overwritten.");
+                // Only remove files from this operation's unique incoming dir.
+                foreach(var name in new[]{"model.cb","model.json","model.step"})File.Delete(Path.Combine(staging,name));
+                Directory.Delete(staging,false);
+            }else Directory.Move(staging,archived);
+
+            var project=RequireImportTarget(target);
+            // Converter revision is part of the project output key. Source
+            // archive remains content-addressed independently of the SDK build.
+            string revision=BuildIdentity.Revision;
+            string key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(digest+"|"+revision)));
+            string stem="SamacSys_"+hit.Id+"_"+key.Substring(0,16);
+            string destination=Path.Combine(Path.GetDirectoryName(target.Project),"Libraries","AltiumRLoader","SamacSys",stem);
+            string pcbPath=Path.Combine(destination,stem+".PcbLib"),schPath=Path.Combine(destination,stem+".SchLib");
+            string manifest=Path.Combine(destination,"verified.json");
+            if(pcbPath.Contains('|')||schPath.Contains('|'))throw new InvalidOperationException("Project library path contains a command separator.");
+            MemberExists(project,pcbPath);MemberExists(project,schPath);
+            string symbol;
+            token.ThrowIfCancellationRequested();
+            if(Directory.Exists(destination)){
+                if(!File.Exists(manifest))throw new IOException("Incomplete prior library at "+destination+"; inspect or move it before retry.");
+                using var saved=JsonDocument.Parse(File.ReadAllText(manifest));
+                var entry=saved.RootElement;
+                if(Str(entry,"source")!=digest||Str(entry,"revision")!=revision||Str(entry,"pcb")!=Hash(pcbPath)||Str(entry,"sch")!=Hash(schPath))
+                    throw new InvalidDataException("Project library changed; no overwrite performed.");
+                symbol=Str(entry,"symbol");
+                if(!string.Equals(symbol,hit.Mpn,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Saved symbol mismatch.");
+            }else{
+                Report("SamacSys: creating native SchLib / PcbLib...");
+                cancel.Enabled=false;placing=true;
+                try{
+                    symbol=CbSdkImport.ImportForProject(Path.Combine(archived,"model.json"),destination,stem,hit.Mpn);
+                    File.WriteAllText(manifest,JsonSerializer.Serialize(new{source=digest,revision,pcb=Hash(pcbPath),sch=Hash(schPath),symbol}));
+                }finally{placing=false;}
+            }
+            if(IsDisposed)return;
+            token.ThrowIfCancellationRequested();
+            project=RequireImportTarget(target);
+            if(string.IsNullOrEmpty(symbol)||symbol.IndexOfAny(new[]{'|','=','\r','\n'})>=0)throw new InvalidDataException("Invalid placement reference.");
+            placing=true;
+            try{
+                AttachSource(project,pcbPath);AttachSource(project,schPath);
+                RequireImportTarget(target);
+                var view=GlobalVars.Client.GetCurrentView();
+                view.SetFocus();
+                Utils.RunCommand("IntegratedLibrary:PlaceLibraryComponent","LibReference="+symbol+"|Library="+schPath,view);
+                Trace.Write("SamacSys placement requested: "+hit.Id+"; "+schPath);
+                Report("SamacSys: libraries attached. Place component and verify ECO.");
+            }finally{placing=false;}
         }
 
         private void Place()
