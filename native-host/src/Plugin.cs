@@ -423,11 +423,17 @@ namespace AltiumRLoaderHost
             var signIn=new PanelActionButton{Text="Sign in",Dock=DockStyle.Fill,Margin=new Padding(0,0,4,0)};
             var signOut=new PanelActionButton{Text="Sign out",Dock=DockStyle.Fill,Margin=new Padding(0,0,4,0)};
             var checkAccount=new PanelActionButton{Text="Check",Dock=DockStyle.Fill,Margin=Padding.Empty};
+            tips.SetToolTip(checkAccount,"Verify the saved account with SamacSys over the current network connection.");
             for(int i=0;i<3;i++)accountActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
             accountActions.Controls.Add(signIn,0,0);accountActions.Controls.Add(signOut,1,0);accountActions.Controls.Add(checkAccount,2,0);
             signIn.Click+=async(_,_)=>await Run(SignInAsync);
             signOut.Click+=async(_,_)=>await Run(SignOutAsync);
-            checkAccount.Click+=async(_,_)=>await Run(CheckAccountAsync);
+            checkAccount.Click+=async(_,_)=>{
+                if(pending!=null||placing){accountStatus.Text="Another operation is in progress. Try again after it completes.";return;}
+                signIn.Enabled=signOut.Enabled=checkAccount.Enabled=false;
+                try{await Run(VerifyAccountAsync);}
+                finally{if(!IsDisposed)signIn.Enabled=signOut.Enabled=checkAccount.Enabled=true;}
+            };
             settingsLayout.Controls.Add(accountActions);
             settingsLayout.Controls.Add(new Label{Text="SnapMagic",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
             settingsLayout.Controls.Add(new Label{Text="Manage sign-in and saved passwords in the download browser.",AutoSize=true,MaximumSize=new Size(350,0)});
@@ -889,6 +895,32 @@ namespace AltiumRLoaderHost
             accountStatus.Text=json.RootElement.GetProperty("saved").GetBoolean()?"Saved account: present":"Saved account: not configured";
             Report(accountStatus.Text);
         }
+        private async Task VerifyAccountAsync(CancellationToken token){
+            accountStatus.Text="Checking account with SamacSys...";
+            try{
+                var result=await RunWorker("altiumrloader-core.exe",new[]{"samacsys-account-check"},TimeSpan.FromSeconds(80),token);
+                token.ThrowIfCancellationRequested();
+                if(IsDisposed)return;
+                if(result.Exit!=0)throw new InvalidOperationException("Account check worker failed.");
+                using var json=JsonDocument.Parse(result.Output);
+                string message=json.RootElement.GetProperty("state").GetString() switch{
+                    "authenticated"=>"Account verified: sign-in successful.",
+                    "rejected"=>"Account rejected by SamacSys. Sign in again.",
+                    "not_configured"=>"No saved account. Sign in first.",
+                    "vault_unavailable"=>"Windows Credential Manager unavailable.",
+                    "connection_failed"=>"Account not verified: network or service error.",
+                    _=>throw new InvalidDataException("Unexpected account check response.")
+                };
+                accountStatus.Text=message+" ("+DateTime.Now.ToString("HH:mm:ss")+")";
+                Report(message);
+            }catch(OperationCanceledException){
+                if(!IsDisposed)accountStatus.Text="Account check cancelled or timed out.";
+                throw;
+            }catch{
+                if(!IsDisposed)accountStatus.Text="Account check failed.";
+                throw;
+            }
+        }
         private async Task SignInAsync(CancellationToken token){
             using var dialog=new Form{Text="SamacSys sign in",ClientSize=new Size(360,190),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
             var form=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,Padding=new Padding(12),AutoScroll=true};
@@ -913,7 +945,10 @@ namespace AltiumRLoaderHost
                 token.ThrowIfCancellationRequested();
                 if(result.Exit!=0){accountStatus.Text="Sign-in failed";throw new InvalidOperationException("SamacSys sign-in failed. Check account and network.");}
             }finally{input=null;}
-            await CheckAccountAsync(token);
+            if(!IsDisposed){
+                accountStatus.Text="Account verified and saved ("+DateTime.Now.ToString("HH:mm:ss")+").";
+                Report("SamacSys sign-in successful.");
+            }
         }
         private async Task SignOutAsync(CancellationToken token){
             if(MessageBox.Show(this,"Remove the saved SamacSys credential from Windows Credential Manager?","SamacSys",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;

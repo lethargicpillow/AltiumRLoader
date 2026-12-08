@@ -9,7 +9,7 @@ mod probe {
     use altiumrloader_core::{samacsys::{Credentials, Provider}, vault, catalog, easyeda, snapmagic};
     use std::{error::Error, io::{self, Read, Write}, path::Path};
 
-    const USAGE: &str = "Usage:\n  login [--remember]\n  samacsys-login-stdin\n  samacsys-account-status\n  network-check\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  samacsys-diagnose-search KEYWORDS\n  samacsys-import PART_ID NEW_DIRECTORY\n  catalog-preview SOURCE ID MPN MANUFACTURER [IMAGE_3D_URL]\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
+    const USAGE: &str = "Usage:\n  login [--remember]\n  samacsys-login-stdin\n  samacsys-account-status\n  samacsys-account-check\n  network-check\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  samacsys-diagnose-search KEYWORDS\n  samacsys-import PART_ID NEW_DIRECTORY\n  catalog-preview SOURCE ID MPN MANUFACTURER [IMAGE_3D_URL]\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
 
     fn prompt() -> Result<Credentials, Box<dyn Error>> {
         print!("SamacSys email: ");
@@ -47,6 +47,24 @@ mod probe {
             }
             Some("samacsys-account-status") if args.len() == 1 => {
                 println!("{}",serde_json::json!({"saved":vault::load()?.is_some()}));
+            }
+            Some("samacsys-account-check") if args.len() == 1 => {
+                use altiumrloader_core::samacsys::Error as AuthError;
+                let state=match vault::load(){
+                    Err(_)=>"vault_unavailable",
+                    Ok(None)=>"not_configured",
+                    Ok(Some(c))=>match Provider::new(){
+                        Err(_)=>"connection_failed",
+                        Ok(p)=>match p.login(&c).await{
+                            Ok(())=>"authenticated",
+                            Err(AuthError::Unauthorized)=>"rejected",
+                            Err(_)=>"connection_failed",
+                        }
+                    }
+                };
+                // Fixed status vocabulary; no account, password, URL,
+                // response body or provider exception is exposed.
+                println!("{}",serde_json::json!({"state":state}));
             }
             Some("samacsys-login-stdin") if args.len() == 1 => {
                 // A bounded private stdin pipe; no credential in arguments,
