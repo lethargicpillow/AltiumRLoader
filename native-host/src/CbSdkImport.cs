@@ -261,7 +261,7 @@ namespace AltiumRLoaderHost
                     }
                     if(shape==Pcb.TShape.eRoundedRectangular){
                         var round=Need(primitive as Pcb.IPCB_Pad2,"rounded rectangle pad interface");
-                        Pcb.IPCB_Pad2Helper.SetState_StackCRPctOnLayer(round,Pcb.V7_Layer.TopLayer(),100);
+                        Pcb.IPCB_Pad2Helper.SetState_StackCRPctOnLayer(round,Pcb.IPCB_PrimitiveHelper.GetState_V7Layer(primitive),100);
                     }
                     pad.SetState_XLocation(PcbX(ox,xy[0]));pad.SetState_YLocation(PcbX(oy,xy[1]));
                 } else if(kind=="line"){
