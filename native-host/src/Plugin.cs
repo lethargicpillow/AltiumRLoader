@@ -10,6 +10,7 @@ using System.Text;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using AltiumRLoader.Shared;
 using DXP;
 using RT_ClientServerInterface;
 
@@ -322,6 +323,57 @@ namespace AltiumRLoaderHost
                 themeChoices.Controls.Add(option);
             }
             settingsLayout.Controls.Add(themeChoices);
+            settingsLayout.Controls.Add(new Label{Text="Network",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
+            NetworkSettings savedNetwork;
+            bool networkInvalid=false;
+            try{savedNetwork=NetworkSettings.Load();}
+            catch{savedNetwork=new NetworkSettings("system","");networkInvalid=true;}
+            var proxyModes=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Margin=new Padding(0,0,0,3)};
+            var systemProxy=new RadioButton{Text="System",AutoSize=true,Checked=savedNetwork.Mode=="system"};
+            var directProxy=new RadioButton{Text="Direct",AutoSize=true,Checked=savedNetwork.Mode=="direct"};
+            var manualProxy=new RadioButton{Text="Manual",AutoSize=true,Checked=savedNetwork.Mode=="manual"};
+            proxyModes.Controls.AddRange(new Control[]{systemProxy,directProxy,manualProxy});
+            settingsLayout.Controls.Add(proxyModes);
+            var proxyAddress=new TextBox{Dock=DockStyle.Top,BorderStyle=BorderStyle.FixedSingle,MaxLength=512,
+                Text=savedNetwork.Proxy,PlaceholderText="http://127.0.0.1:7890 or socks5://127.0.0.1:1080",Enabled=manualProxy.Checked};
+            settingsLayout.Controls.Add(proxyAddress);
+            var networkStatus=new Label{AutoSize=true,MaximumSize=new Size(350,0),Text=networkInvalid?"Network settings invalid. Choose mode and Save.":"Saved: "+savedNetwork.Mode};
+            settingsLayout.Controls.Add(networkStatus);
+            var networkButtons=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,RowCount=1,Margin=new Padding(3,0,3,3)};
+            networkButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+            networkButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+            networkButtons.RowStyles.Add(new RowStyle(SizeType.Absolute,actionHeight));
+            var saveNetwork=new PanelActionButton{Text="Save",Dock=DockStyle.Fill,Margin=new Padding(0,0,4,0)};
+            var checkNetwork=new PanelActionButton{Text="Test connection",Dock=DockStyle.Fill,Margin=Padding.Empty};
+            networkButtons.Controls.Add(saveNetwork,0,0);networkButtons.Controls.Add(checkNetwork,1,0);
+            settingsLayout.Controls.Add(networkButtons);
+            void NetworkChanged(){
+                proxyAddress.Enabled=manualProxy.Checked;
+                networkStatus.Text="Unsaved network settings";
+                checkNetwork.Enabled=false;
+            }
+            foreach(var mode in new[]{systemProxy,directProxy,manualProxy})mode.CheckedChanged+=(_,_)=>NetworkChanged();
+            proxyAddress.TextChanged+=(_,_)=>NetworkChanged();
+            checkNetwork.Enabled=!networkInvalid;
+            saveNetwork.Click+=(_,_)=>{
+                if(pending!=null||placing){networkStatus.Text="Wait for the current operation or cancel it first.";return;}
+                try{
+                    string mode=manualProxy.Checked?"manual":directProxy.Checked?"direct":"system";
+                    var config=new NetworkSettings(mode,mode=="manual"?proxyAddress.Text.Trim():"");
+                    config.Save();
+                    networkStatus.Text="Saved: "+mode;
+                    checkNetwork.Enabled=true;
+                    StartPreviews();
+                }catch{networkStatus.Text="Invalid address or settings could not be saved.";checkNetwork.Enabled=false;}
+            };
+            checkNetwork.Click+=async(_,_)=>await Run(async token=>{
+                networkStatus.Text="Testing public SamacSys endpoint...";
+                var result=await RunWorker("altiumrloader-core.exe",new[]{"network-check"},TimeSpan.FromSeconds(75),token);
+                token.ThrowIfCancellationRequested();
+                if(IsDisposed)return;
+                networkStatus.Text=result.Exit==0?"Connection OK (SamacSys preview)":"Connection failed. Check proxy and network.";
+                Report(networkStatus.Text);
+            });
             settingsLayout.Controls.Add(new Label {Text="SamacSys account",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
             settingsLayout.Controls.Add(accountStatus);
             var accountActions=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3,RowCount=1};
@@ -772,6 +824,7 @@ namespace AltiumRLoaderHost
             "SNAPMAGIC\r\n"+
             "Reserve source. Select a result and click Download. Sign in if needed and download Altium IntLib using the provider browser. The browser closes after capture; click Add to design. ZIP/LIA and separate library downloads are not imported. Some supplier previews are damaged or unavailable; missing embedded STEP is not added separately.\r\n\r\n"+
             "EASYEDA / LCSC\r\nCatalog search only. Import is not supported in this release.\r\n\r\n"+
+            "NETWORK\r\nSystem uses Windows static proxy/environment discovery in Rust and normal Windows proxy in WebView2. Direct bypasses application proxies. Manual accepts http://host:port or socks5://host:port; no proxy credentials. SOCKS5 resolves DNS through the proxy. Rust does not guarantee PAC/WPAD or integrated proxy authentication; use Manual when needed. Save applies to new requests and browser sessions. Test connection checks a public SamacSys preview without account credentials.\r\n\r\n"+
             "ARCHIVE AND SECURITY\r\n"+
             "SamacSys sources are content-addressed. Search and acquisition still require a network connection; offline catalog search is not implemented. Account credentials stay in Windows Credential Manager, SnapMagic sign-in stays in its dedicated WebView2 profile. Sign out removes the saved SamacSys credential. Forget sign-in in the browser clears that profile. Uninstall preserves user data and project libraries.\r\n\r\n"+
             "TROUBLESHOOTING\r\n"+

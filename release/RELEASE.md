@@ -25,3 +25,7 @@ The manual installer refuses modified/foreign files rather than deleting them. A
 ## Publication
 
 Only create tag v1.0.0 and publish the release after successful local build, dependency-license review and install/uninstall acceptance. Upload Setup.exe, bundle ZIP and SHA256SUMS.txt. Do not upload user profiles, logs, project files or SDK assemblies. The release installer is unsigned unless separately signed; do not describe it as signed.
+
+### Network acceptance
+
+Verify Settings / Network in System, Direct and Manual modes. Test connection checks a public SamacSys preview, not account validity or SnapMagic browser routing. Verify real proxy traffic, failure without direct fallback in Manual, and browser login retention. PAC/WPAD and integrated proxy authentication are not guaranteed by the Rust client.

@@ -78,12 +78,10 @@ pub struct Provider {
 }
 impl Provider {
     pub fn new() -> Result<Self, Error> {
-        // Direct connections only in this probe. No inherited proxy credentials.
         fn client() -> Result<Client, Error> {
-            Client::builder()
+            crate::network::configure(Client::builder()).map_err(|_| Error::Client)?
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
-                .no_proxy()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(60))
                 .user_agent("AltiumLibraryLoaderV2.3")

@@ -57,7 +57,7 @@ async fn sam(p:&samacsys::Provider,id:&str,kind:samacsys::Preview)->Tile {
 }
 // Only public HTTPS image endpoints belonging to the provider. Legacy
 // http links may be upgraded, but never fetched over cleartext HTTP.
-// No credentials, redirects, proxy or arbitrary network destinations.
+// No provider credentials, redirects or arbitrary target origins. Network routing follows the shared proxy policy.
 fn sam_image_url(raw:&str)->Option<Url>{
     if raw.len()>4096 || raw.chars().any(char::is_control){return None;}
     let mut url=Url::parse(raw).ok()?;
@@ -71,16 +71,18 @@ fn sam_image_url(raw:&str)->Option<Url>{
 async fn sam_3d(raw:Option<&str>)->Tile{
     let Some(raw)=raw.filter(|s|!s.is_empty()) else{return Tile::missing("No 3D preview");};
     let Some(url)=sam_image_url(raw) else{return Tile::missing("3D image origin not supported");};
-    let Ok(client)=Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
-        .no_proxy().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
+    let Ok(builder)=crate::network::configure(Client::builder()) else{return Tile::missing("Network settings invalid");};
+    let Ok(client)=builder.https_only(true).redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
         .user_agent("AltiumLibraryLoaderV2.3").build() else{return Tile::missing("Unavailable");};
     fetch_png(&client,url).await
 }
 pub async fn get(source:&str,id:&str,mpn:&str,mfr:&str,image_3d:Option<&str>)->[Tile;3] {
     match source {
         "snap_magic"=>{
-            let Ok(c)=Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
-                .no_proxy().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
+            let Ok(builder)=crate::network::configure(Client::builder()) else{return std::array::from_fn(|_|Tile::missing("Network settings invalid"));};
+            let Ok(c)=builder.https_only(true).redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
                 .user_agent("AltiumRLoader/0.1").build() else { return std::array::from_fn(|_|Tile::missing("Unavailable")); };
             let (a,b,c)=tokio::join!(snap(&c,mpn,mfr,"Symbol"),snap(&c,mpn,mfr,"Footprint"),snap(&c,mpn,mfr,"3Dmodel"));
             [a,b,c]

@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Text.Json;
+using AltiumRLoader.Shared;
 
 internal static class Program
 {
@@ -122,7 +123,16 @@ internal sealed class BrowserForm : Form
         {
             Directory.CreateDirectory(root);
             // One dedicated persistent profile per Windows user. Capture IDs remain unique.
-            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(root, "profiles", "snapmagic"));
+            // Remove inherited arbitrary WebView2 flags and profile/runtime
+            // overrides from this process only. Admin policies still apply.
+            foreach(var name in new[]{"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS","WEBVIEW2_BROWSER_EXECUTABLE_FOLDER","WEBVIEW2_USER_DATA_FOLDER","WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER","WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER","WEBVIEW2_RELEASE_CHANNELS","WEBVIEW2_CHANNEL_SEARCH_KIND"}){
+                Environment.SetEnvironmentVariable(name,null,EnvironmentVariableTarget.Process);
+            }
+            var network=NetworkSettings.Load();
+            var envOptions=new CoreWebView2EnvironmentOptions();
+            envOptions.AdditionalBrowserArguments=network.BrowserArguments();
+            envOptions.ExclusiveUserDataFolderAccess=true;
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(root, "profiles", "snapmagic"),options:envOptions);
             var options = env.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = false;
             await web.EnsureCoreWebView2Async(env, options);

@@ -12,7 +12,7 @@ Download the binary Setup.exe and SHA256SUMS.txt from the release. Verify the SH
 
 ## Usage
 
-- **Settings:** sign in to SamacSys, choose appearance and permanent archive folder.
+- **Settings:** sign in to SamacSys, choose appearance, network routing and permanent archive folder. System proxy is the default; Direct bypasses application proxies; Manual accepts `http://host:port` or `socks5://host:port` without embedded credentials. Save applies to new requests and browser sessions. Test connection uses a public SamacSys preview without account credentials. Rust system mode supports static Windows/environment proxies; full PAC/WPAD and integrated proxy authentication are not guaranteed.
 - **Components:** activate a saved SchDoc in a PCB project, search, select a component, inspect previews, click Add to design and place the symbol. Run ECO and verify pin mapping, PCB layers and STEP alignment before saving.
 - **SamacSys:** primary provider. CB is interpreted by a typed Rust parser; the Altium SDK creates project-owned SchLib/PcbLib and embeds declared STEP. Source artifacts are retained by content hash.
 - **SnapMagic:** reserve provider. Download Altium IntLib using the dedicated browser; then Add to design. Other download formats are not supported. Missing STEP and damaged supplier previews are not repaired.

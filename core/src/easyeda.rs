@@ -38,10 +38,9 @@ pub struct Page {
 pub struct Provider { client: Client }
 impl Provider {
     pub fn new() -> Result<Self, Error> {
-        Ok(Self { client: Client::builder()
+        Ok(Self { client: crate::network::configure(Client::builder()).map_err(|_| Error::Client)?
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(25))
             .user_agent("AltiumRLoader/0.1")
