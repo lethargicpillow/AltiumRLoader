@@ -33,6 +33,9 @@ fn snap_url(mpn:&str,mfr:&str,kind:&str)->Option<Url> {
 }
 async fn snap(client:&Client,mpn:&str,mfr:&str,kind:&str)->Tile {
     let Some(url)=snap_url(mpn,mfr,kind) else{return Tile::missing("Unavailable");};
+    fetch_png(client,url).await
+}
+async fn fetch_png(client:&Client,url:Url)->Tile {
     let Ok(mut response)=client.get(url).send().await else{return Tile::missing("Unavailable");};
     if !response.status().is_success() || response.content_length().is_some_and(|n|n>LIMIT as u64) {
         return Tile::missing("Unavailable");
@@ -52,7 +55,28 @@ async fn sam(p:&samacsys::Provider,id:&str,kind:samacsys::Preview)->Tile {
         Err(_)=>Tile::missing("Unavailable"),
     }
 }
-pub async fn get(source:&str,id:&str,mpn:&str,mfr:&str)->[Tile;3] {
+// Only public HTTPS image endpoints belonging to the provider. Legacy
+// http links may be upgraded, but never fetched over cleartext HTTP.
+// No credentials, redirects, proxy or arbitrary network destinations.
+fn sam_image_url(raw:&str)->Option<Url>{
+    if raw.len()>4096 || raw.chars().any(char::is_control){return None;}
+    let mut url=Url::parse(raw).ok()?;
+    if !matches!(url.scheme(),"https"|"http")||!url.username().is_empty()||url.password().is_some()||url.port().is_some(){return None;}
+    let host=url.host_str()?;
+    if !["componentsearchengine.com","samacsys.com"].iter().any(|d|host==*d||host.ends_with(&format!(".{d}"))){return None;}
+    if url.scheme()=="http"{url.set_scheme("https").ok()?;}
+    url.set_fragment(None);
+    Some(url)
+}
+async fn sam_3d(raw:Option<&str>)->Tile{
+    let Some(raw)=raw.filter(|s|!s.is_empty()) else{return Tile::missing("No 3D preview");};
+    let Some(url)=sam_image_url(raw) else{return Tile::missing("3D image origin not supported");};
+    let Ok(client)=Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
+        .no_proxy().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20))
+        .user_agent("AltiumLibraryLoaderV2.3").build() else{return Tile::missing("Unavailable");};
+    fetch_png(&client,url).await
+}
+pub async fn get(source:&str,id:&str,mpn:&str,mfr:&str,image_3d:Option<&str>)->[Tile;3] {
     match source {
         "snap_magic"=>{
             let Ok(c)=Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
@@ -63,8 +87,8 @@ pub async fn get(source:&str,id:&str,mpn:&str,mfr:&str)->[Tile;3] {
         }
         "samac_sys"=>{
             let Ok(p)=samacsys::Provider::new() else {return std::array::from_fn(|_|Tile::missing("Unavailable"));};
-            let (a,b)=tokio::join!(sam(&p,id,samacsys::Preview::Symbol),sam(&p,id,samacsys::Preview::Footprint));
-            [a,b,Tile::missing("Not supported")]
+            let (a,b,c)=tokio::join!(sam(&p,id,samacsys::Preview::Symbol),sam(&p,id,samacsys::Preview::Footprint),sam_3d(image_3d));
+            [a,b,c]
         }
         _=>std::array::from_fn(|_|Tile::missing("Not supported")),
     }
@@ -80,6 +104,13 @@ mod tests {
         assert!(snap_url("../a","Molex","Symbol").is_none());
         assert!(snap_url("A","..","Symbol").is_none());
         assert!(snap_url("A","Molex","../../x").is_none());
+    }
+    #[test] fn sam_image_origin_policy(){
+        assert_eq!(sam_image_url("http://ad.componentsearchengine.com/image.png").unwrap().scheme(),"https");
+        assert!(sam_image_url("https://cdn.samacsys.com/a.png").is_some());
+        for u in ["https://samacsys.com.evil.example/a","https://samacsys.com@evil.example/a","https://127.0.0.1/a","https://samacsys.com:444/a","file:///tmp/a"]{
+            assert!(sam_image_url(u).is_none());
+        }
     }
     #[test] fn png_dimensions() {
         let mut b=b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x64\x00\x00\x00\x64\x08\x02\x00\x00\x00\x00\x00\x00\x00".to_vec();

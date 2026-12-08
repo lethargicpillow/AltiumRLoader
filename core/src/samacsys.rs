@@ -66,6 +66,7 @@ pub struct Part {
     pub description: String,
     pub ecad: bool,
     pub model_3d: bool,
+    pub image_3d_url: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -255,7 +256,8 @@ pub fn parse_search(body: &[u8], keywords: &str, exact: bool) -> Result<Vec<Part
         if exact && mpn != keywords { continue; }
         out.push(Part {
             id, manufacturer: text(p.get("Manufacturer"))?,
-            description: text(p.get("Description"))?, mpn, ecad, model_3d,
+            description: text(p.get("Description"))?, mpn, ecad, model_3d ,
+            image_3d_url: p.get("Image3D").and_then(Value::as_str).filter(|s|s.len()<=4096).map(str::to_owned),
         });
     }
     // ECAD+3D, ECAD only, 3D only, no models. Stable tie-break by ID.

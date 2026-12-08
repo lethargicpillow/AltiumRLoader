@@ -100,6 +100,13 @@ namespace AltiumRLoaderHost
         private static Sch.ISch_BasicContainer NewSch(Sch.ISch_ServerInterface server,Sch.TObjectId id) =>
             Need(Sch.ISch_ServerInterfaceHelper.SchObjectFactory(server,id,Sch.TObjectCreationMode.eCreate_Default),"schematic primitive "+id);
 
+        internal static bool MatchesSamacSymbol(string symbol,string mpn)
+        {
+            if(string.IsNullOrWhiteSpace(symbol)||string.IsNullOrWhiteSpace(mpn))return false;
+            return string.Equals(symbol,mpn,StringComparison.OrdinalIgnoreCase)||
+                string.Equals(symbol,mpn.Replace('(','_').Replace(')','_'),StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static string ImportForProject(string source,string destination,string stem,string expectedMpn)
         {
             using var stream=File.OpenRead(source);
@@ -108,7 +115,7 @@ namespace AltiumRLoaderHost
             using var document=JsonDocument.Parse(data,new JsonDocumentOptions{MaxDepth=32});
             var model=document.RootElement;
             string symbol=Text(model.GetProperty("symbol"),"name",true);
-            if(!string.Equals(symbol,expectedMpn,StringComparison.OrdinalIgnoreCase))
+            if(!MatchesSamacSymbol(symbol,expectedMpn))
                 throw new InvalidDataException("CB symbol reference differs from selected MPN: "+symbol);
             if(symbol.IndexOfAny(new[]{'|','=','\r','\n'})>=0)
                 throw new InvalidDataException("Invalid placement reference.");

@@ -112,6 +112,33 @@ namespace AltiumRLoaderHost
     }
 
 
+    // Retain CheckBox input/accessibility semantics, paint a consistent
+    // high-contrast indicator instead of the native low-contrast glyph.
+    internal sealed class SourceCheckBox:CheckBox
+    {
+        internal bool Dark {get;set;}
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            int size=Math.Max(13,(int)Math.Round(15*DeviceDpi/96.0));
+            int y=(Height-size)/2;
+            var rect=new Rectangle(1,y,size,size);
+            using var border=new Pen(Dark?Color.FromArgb(195,195,195):Color.FromArgb(90,90,90));
+            using var fill=new SolidBrush(Checked?Color.FromArgb(58,100,143):Dark?Color.FromArgb(38,38,38):Color.White);
+            e.Graphics.FillRectangle(fill,rect);e.Graphics.DrawRectangle(border,rect);
+            if(Checked){
+                using var mark=new Pen(Color.White,Math.Max(1.7f,DeviceDpi/96f*1.7f));
+                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                e.Graphics.DrawLines(mark,new[]{new PointF(rect.Left+size*.22f,rect.Top+size*.50f),new PointF(rect.Left+size*.43f,rect.Top+size*.73f),new PointF(rect.Left+size*.80f,rect.Top+size*.25f)});
+            }
+            var label=new Rectangle(size+7,0,Math.Max(0,Width-size-7),Height);
+            TextRenderer.DrawText(e.Graphics,Text,Font,label,Enabled?ForeColor:SystemColors.GrayText,
+                TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,label);
+        }
+        protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}
+    }
+
     internal sealed class PanelActionButton:Button
     {
         internal bool Dark {get;set;}
@@ -130,10 +157,10 @@ namespace AltiumRLoaderHost
 
     public sealed class LoaderForm : ServerPanelForm
     {
-        private readonly TextBox query = new TextBox { Dock = DockStyle.Fill };
-        private readonly CheckBox samac = new CheckBox { Text = "SamacSys", AutoSize = true, Checked = true };
-        private readonly CheckBox easy = new CheckBox { Text = "EasyEDA", AutoSize = true };
-        private readonly CheckBox snap = new CheckBox { Text = "SnapMagic", AutoSize = true };
+        private readonly TextBox query = new TextBox { BorderStyle=BorderStyle.None, Anchor=AnchorStyles.Left|AnchorStyles.Right };
+        private readonly CheckBox samac = new SourceCheckBox { Text = "SamacSys", AutoSize = true, Checked = true };
+        private readonly CheckBox easy = new SourceCheckBox { Text = "EasyEDA", AutoSize = true };
+        private readonly CheckBox snap = new SourceCheckBox { Text = "SnapMagic", AutoSize = true };
         private readonly Button search = new PanelActionButton { Text = "Search", AutoSize = true };
         private readonly Button fetch = new PanelActionButton { Text = "Download IntLib", AutoSize = true, Enabled = false, Visible=false };
         private readonly Button place = new PanelActionButton { Text = "Add to design", AutoSize = true, Enabled = false };
@@ -158,7 +185,7 @@ namespace AltiumRLoaderHost
         private readonly ComboBox theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private Hit SelectedHit => results.SelectedRows.Count == 1 ? results.SelectedRows[0].Tag as Hit : null;
 
-        private sealed record Hit(string Source, string Id, string Mpn, string Manufacturer, string Description, string Package, bool? Ecad, bool? Model3d)
+        private sealed record Hit(string Source, string Id, string Mpn, string Manufacturer, string Description, string Package, bool? Ecad, bool? Model3d, string Image3dUrl)
         {
             public override string ToString() => $"{Mpn} — {Manufacturer} [{Source}]";
         }
@@ -207,27 +234,45 @@ namespace AltiumRLoaderHost
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,144));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Math.Max(32,Font.Height*2)));
             components.Controls.Add(layout);
-            var searchLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+            var searchLine = new TableLayoutPanel { Dock=DockStyle.Top, AutoSize=true, ColumnCount=3, RowCount=1, Margin=new Padding(3,3,3,5) };
+            int searchHeight=Math.Max(34,Font.Height+16);
+            searchLine.RowStyles.Add(new RowStyle(SizeType.Absolute,searchHeight));
             searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             query.PlaceholderText = "Part number / keywords";
-            query.BorderStyle=BorderStyle.FixedSingle;
-            searchLine.Controls.Add(query,0,0); searchLine.Controls.Add(search,1,0); searchLine.Controls.Add(cancel,2,0);
+            var searchFrame=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0,0,6,0),BorderStyle=BorderStyle.FixedSingle};
+            searchFrame.Controls.Add(query);
+            void AlignQuery(){
+                query.SetBounds(8,Math.Max(0,(searchFrame.ClientSize.Height-query.PreferredHeight)/2),Math.Max(1,searchFrame.ClientSize.Width-16),query.PreferredHeight);
+            }
+            searchFrame.Resize+=(_,_)=>AlignQuery();
+            query.FontChanged+=(_,_)=>AlignQuery();
+            searchFrame.Click+=(_,_)=>query.Focus();
+            foreach(var button in new[]{search,cancel}){
+                button.AutoSize=false;button.Dock=DockStyle.Fill;button.MinimumSize=new Size(76,0);button.Width=76;button.Margin=new Padding(0,0,6,0);
+            }
+            cancel.Margin=Padding.Empty;
+            searchLine.Controls.Add(searchFrame,0,0);searchLine.Controls.Add(search,1,0);searchLine.Controls.Add(cancel,2,0);
+            AlignQuery();
             layout.Controls.Add(searchLine,0,0);
-            var sources = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
-            var all = new Button { Text = "All", AutoSize = true };
+            var sources = new FlowLayoutPanel { Dock=DockStyle.Top, AutoSize=true, WrapContents=true, Margin=new Padding(3,0,3,6),Padding=Padding.Empty };
+            var all = new PanelActionButton { Text="All", AutoSize=false, Size=new Size(62,Math.Max(30,Font.Height+12)),Margin=new Padding(4,0,0,0) };
+            foreach(var box in new[]{samac,easy,snap}){box.AutoSize=false;box.Size=new Size(TextRenderer.MeasureText(box.Text,Font).Width+30,all.Height);box.Margin=new Padding(0,0,8,0);}
             all.Click += (_,_) => samac.Checked = easy.Checked = snap.Checked = true;
             sources.Controls.AddRange(new Control[]{samac,easy,snap,all});
             layout.Controls.Add(sources,0,1);
-            layout.Controls.Add(new Label { Text = "RESULTS", AutoSize = true },0,2);
+            layout.Controls.Add(new Label { Text="RESULTS",AutoSize=true,Margin=new Padding(3,0,3,4) },0,2);
             foreach (var column in new[]{("MPN",34f),("Manufacturer",29f),("Source",23f),("ECAD",14f),("3D",12f)})
                 results.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = column.Item1, FillWeight = column.Item2, MinimumWidth = 34, SortMode = DataGridViewColumnSortMode.NotSortable });
             results.RowTemplate.Height = Math.Max(24,Font.Height+8);
+            results.Margin=new Padding(3,0,3,6);
+            results.ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.Single;
+            results.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;
             layout.Controls.Add(results,0,3);
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+            var actions = new FlowLayoutPanel { Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Margin=new Padding(3,0,3,6) };
             actions.Controls.AddRange(new Control[]{moreInfo,fetch,place});
-            foreach(var button in new[]{search,cancel,moreInfo,fetch,place}) {button.MinimumSize=new Size(0,Math.Max(30,Font.Height+12));button.Padding=new Padding(8,0,8,0);}
+            foreach(var button in new[]{moreInfo,fetch,place}) {button.MinimumSize=new Size(0,Math.Max(30,Font.Height+12));button.Padding=new Padding(8,0,8,0);}
             layout.Controls.Add(actions,0,4);
             layout.Controls.Add(details,0,5);
             var previews = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
@@ -467,7 +512,7 @@ namespace AltiumRLoaderHost
                 {
                     if (Str(row,"source") != source) throw new InvalidDataException("Source mismatch.");
                     var hit = new Hit(source,Str(row,"id"),Str(row,"mpn"),Str(row,"manufacturer"),
-                        Str(row,"description"),Str(row,"package"),Flag(row,"ecad"),Flag(row,"model_3d"));
+                        Str(row,"description"),Str(row,"package"),Flag(row,"ecad"),Flag(row,"model_3d"),Str(row,"image_3d_url"));
                     int index = results.Rows.Add(hit.Mpn,hit.Manufacturer,SourceLabel(hit.Source),Mark(hit.Ecad),Mark(hit.Model3d));
                     results.Rows[index].Tag=hit;
                     count++;
@@ -511,7 +556,9 @@ namespace AltiumRLoaderHost
                 if(ReferenceEquals(button,place)) button.ForeColor=Color.White;
                 if(button is PanelActionButton styled)styled.Dark=dark;
             }
-            if(control is CheckBox check) { check.UseVisualStyleBackColor=false; check.FlatStyle=FlatStyle.Flat; }
+            if(control is SourceCheckBox sourceCheck){sourceCheck.Dark=dark;sourceCheck.Invalidate();}
+            else if(control is CheckBox check) { check.UseVisualStyleBackColor=false; check.FlatStyle=FlatStyle.Flat; }
+            if(control is Panel panel && panel.Controls.Contains(query))panel.BackColor=field;
             if(control is DataGridView grid)
             {
                 grid.EnableHeadersVisualStyles=false; grid.BackgroundColor=field; grid.GridColor=dark?Color.FromArgb(73,73,73):SystemColors.ControlLight;
@@ -588,7 +635,7 @@ namespace AltiumRLoaderHost
             previewPending=cts;
             try
             {
-                var r=await RunWorker("altiumrloader-core.exe",new[]{"catalog-preview",hit.Source,hit.Id,hit.Mpn,hit.Manufacturer},TimeSpan.FromSeconds(75),cts.Token);
+                var r=await RunWorker("altiumrloader-core.exe",new[]{"catalog-preview",hit.Source,hit.Id,hit.Mpn,hit.Manufacturer,hit.Image3dUrl??""},TimeSpan.FromSeconds(75),cts.Token);
                 if(cts.IsCancellationRequested || IsDisposed || !ReferenceEquals(SelectedHit,hit) || !ReferenceEquals(previewPending,cts)) return;
                 if(r.Exit!=0) throw new InvalidDataException("Preview worker failed.");
                 using var data=JsonDocument.Parse(r.Output);
@@ -798,7 +845,7 @@ namespace AltiumRLoaderHost
                 if(Str(entry,"source")!=digest||Str(entry,"revision")!=revision||Str(entry,"pcb")!=Hash(pcbPath)||Str(entry,"sch")!=Hash(schPath))
                     throw new InvalidDataException("Project library changed; no overwrite performed.");
                 symbol=Str(entry,"symbol");
-                if(!string.Equals(symbol,hit.Mpn,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Saved symbol mismatch.");
+                if(!CbSdkImport.MatchesSamacSymbol(symbol,hit.Mpn))throw new InvalidDataException("Saved symbol mismatch.");
             }else{
                 Report("SamacSys: creating native SchLib / PcbLib...");
                 cancel.Enabled=false;placing=true;

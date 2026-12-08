@@ -31,6 +31,8 @@ pub struct Hit {
     pub package: Option<String>,
     pub ecad: Option<bool>,
     pub model_3d: Option<bool>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub image_3d_url: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct ResultGroup {
@@ -49,7 +51,7 @@ async fn samacsys_search(keyword: &str, account: Option<&samacsys::Credentials>)
     let p = match samacsys::Provider::new() { Ok(p) => p, Err(e) => return ResultGroup::failed(Source::SamacSys,e) };
     match p.search(c, keyword, false).await {
         Ok(rows) => ResultGroup { source: Source::SamacSys, total: Some(rows.len() as u64), error: None,
-            items: rows.into_iter().map(|r| Hit { source: Source::SamacSys, id:r.id, mpn:r.mpn, manufacturer:r.manufacturer, description:r.description, package:None, ecad:Some(r.ecad), model_3d:Some(r.model_3d) }).collect() },
+            items: rows.into_iter().map(|r| Hit { source: Source::SamacSys, id:r.id, mpn:r.mpn, manufacturer:r.manufacturer, description:r.description, package:None, ecad:Some(r.ecad), model_3d:Some(r.model_3d), image_3d_url:r.image_3d_url }).collect() },
         Err(e) => ResultGroup::failed(Source::SamacSys,e),
     }
 }
@@ -57,7 +59,7 @@ async fn easyeda_search(keyword: &str) -> ResultGroup {
     let p = match easyeda::Provider::new() { Ok(p) => p, Err(e) => return ResultGroup::failed(Source::EasyEda,e) };
     match p.search(keyword,1,20).await {
         Ok(page) => ResultGroup { source: Source::EasyEda,total:Some(page.total),error:None,
-            items:page.items.into_iter().map(|r| Hit { source:Source::EasyEda,id:r.id,mpn:r.mpn,manufacturer:r.manufacturer,description:r.description,package:Some(r.package),ecad:r.has_library,model_3d:None }).collect() },
+            items:page.items.into_iter().map(|r| Hit { source:Source::EasyEda,id:r.id,mpn:r.mpn,manufacturer:r.manufacturer,description:r.description,package:Some(r.package),ecad:r.has_library,model_3d:None, image_3d_url:None }).collect() },
         Err(e) => ResultGroup::failed(Source::EasyEda,e),
     }
 }
@@ -71,7 +73,7 @@ async fn snapmagic_search(keyword: &str) -> ResultGroup {
                     (Some(true),Some(true)) => Some(true),
                     (Some(false),_) | (_,Some(false)) => Some(false),
                     _ => None,
-                },model_3d:r.model_3d }).collect() },
+                },model_3d:r.model_3d, image_3d_url:None }).collect() },
         Err(e) => ResultGroup::failed(Source::SnapMagic,e),
     }
 }
