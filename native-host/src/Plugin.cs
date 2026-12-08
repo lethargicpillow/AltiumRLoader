@@ -110,72 +110,140 @@ namespace AltiumRLoaderHost
         private readonly CheckBox easy = new CheckBox { Text = "EasyEDA", AutoSize = true, Checked = true };
         private readonly CheckBox snap = new CheckBox { Text = "SnapMagic", AutoSize = true, Checked = true };
         private readonly Button search = new Button { Text = "Search", AutoSize = true };
-        private readonly Button fetch = new Button { Text = "Download selected", AutoSize = true, Enabled = false };
-        private readonly Button place = new Button { Text = "Test placement", AutoSize = true, Enabled = false };
+        private readonly Button fetch = new Button { Text = "Download model", AutoSize = true, Enabled = false };
+        private readonly Button place = new Button { Text = "Add to design", AutoSize = true, Enabled = false };
         private readonly Button cancel = new Button { Text = "Cancel", AutoSize = true, Enabled = false };
-        private readonly ListBox results = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true };
+        private readonly DataGridView results = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BorderStyle = BorderStyle.None, AutoGenerateColumns = false };
         private readonly TextBox details = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical };
         private readonly TextBox reference = new TextBox { Dock = DockStyle.Fill };
         private readonly TextBox status = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical };
         private CancellationTokenSource pending;
-        private Capture captured;
+        private CapturedLibrary captured;
         private bool placing;
+        private bool populating;
+        private CancellationTokenSource previewPending;
+        private readonly PictureBox[] pictures = new PictureBox[3];
+        private readonly Label[] previewStates = new Label[3];
+        private readonly Button moreInfo = new Button { Text = "More information", AutoSize = true, Enabled = false };
+        private readonly ComboBox theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private Hit SelectedHit => results.SelectedRows.Count == 1 ? results.SelectedRows[0].Tag as Hit : null;
 
         private sealed record Hit(string Source, string Id, string Mpn, string Manufacturer, string Description, string Package, bool? Ecad, bool? Model3d)
         {
             public override string ToString() => $"{Mpn} — {Manufacturer} [{Source}]";
         }
-        private sealed record Capture(Hit Hit, string Path, string Sha256, string OriginalName);
+        private sealed record CapturedLibrary(Hit Hit, string Path, string Sha256, string OriginalName);
 
         public LoaderForm()
         {
             Text = "AltiumRLoader";
             Width = 430; Height = 650;
-            var tabs = new TabControl { Dock = DockStyle.Fill };
-            var components = new TabPage("Components");
-            var settings = new TabPage("Settings");
-            var help = new TabPage("Help");
-            tabs.TabPages.AddRange(new[] { components, settings, help });
-            Controls.Add(tabs);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new Padding(6) };
+            AutoScaleMode = AutoScaleMode.Font;
+            Font = SystemFonts.MessageBoxFont;
+            var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6) };
+            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Controls.Add(shell);
+            var pages = new Panel { Dock = DockStyle.Fill };
+            shell.Controls.Add(pages,0,0);
+            var components = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            var settings = new Panel { Dock = DockStyle.Fill, Visible = false, AutoScroll = true };
+            var help = new Panel { Dock = DockStyle.Fill, Visible = false };
+            pages.Controls.AddRange(new Control[]{components,settings,help});
+            var navigation = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+            var pageList = new[]{components,settings,help};
+            for (int i=0;i<3;i++)
+            {
+                int index=i;
+                navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
+                var button = new Button { Text = new[]{"Components","Settings","Help"}[i], Dock = DockStyle.Fill, AutoSize = true, MinimumSize = new Size(0,34) };
+                button.Click += (_,_) => { for(int j=0;j<3;j++) pageList[j].Visible = j==index; pageList[index].BringToFront(); };
+                navigation.Controls.Add(button,i,0);
+            }
+            shell.Controls.Add(navigation,0,1);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9, MinimumSize = new Size(0,465) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            foreach (var size in new[] { 30f, 60f, 30f }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute,size));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent,65));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,45));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,20));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,35));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,80));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
             components.Controls.Add(layout);
-            layout.Controls.Add(query,0,0);
-            var sources = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true };
+            var searchLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+            searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            query.PlaceholderText = "Part number / keywords";
+            searchLine.Controls.Add(query,0,0); searchLine.Controls.Add(search,1,0); searchLine.Controls.Add(cancel,2,0);
+            layout.Controls.Add(searchLine,0,0);
+            var sources = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             var all = new Button { Text = "All", AutoSize = true };
             all.Click += (_,_) => samac.Checked = easy.Checked = snap.Checked = true;
             sources.Controls.AddRange(new Control[]{samac,easy,snap,all});
             layout.Controls.Add(sources,0,1);
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill };
-            actions.Controls.AddRange(new Control[]{search,cancel});
-            layout.Controls.Add(actions,0,2);
+            layout.Controls.Add(new Label { Text = "RESULTS", AutoSize = true },0,2);
+            foreach (var column in new[]{("MPN",34f),("Manufacturer",29f),("Source",23f),("ECAD",14f),("3D",12f)})
+                results.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = column.Item1, FillWeight = column.Item2, MinimumWidth = 34, SortMode = DataGridViewColumnSortMode.NotSortable });
+            results.RowTemplate.Height = Math.Max(24,Font.Height+8);
             layout.Controls.Add(results,0,3);
-            layout.Controls.Add(details,0,4);
-            var downloadActions = new FlowLayoutPanel { Dock = DockStyle.Fill };
-            downloadActions.Controls.AddRange(new Control[]{fetch,place});
-            layout.Controls.Add(downloadActions,0,5);
-            layout.Controls.Add(reference,0,6);
-            layout.Controls.Add(status,0,7);
-            settings.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
-                Text = "Worker folder: " + WorkerDirectory() + Environment.NewLine +
-                    "SnapMagic: dedicated persistent browser profile; Forget sign-in clears local session." + Environment.NewLine +
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+            actions.Controls.AddRange(new Control[]{moreInfo,fetch,place});
+            layout.Controls.Add(actions,0,4);
+            layout.Controls.Add(details,0,5);
+            var previews = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
+            var titles = new[]{"Symbol","Footprint","3D model"};
+            for (int i=0;i<3;i++)
+            {
+                int index=i;
+                previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
+                var tile = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(3), CellBorderStyle = TableLayoutPanelCellBorderStyle.Single };
+                tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                tile.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+                tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                tile.Controls.Add(new Label { Text = titles[i], TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Top, AutoSize = true },0,0);
+                pictures[i] = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Cursor = Cursors.Hand };
+                pictures[i].Click += (_,_) => ShowPreview(index,titles[index]);
+                tile.Controls.Add(pictures[i],0,1);
+                previewStates[i] = new Label { Text = "Select component", AutoSize = true, Dock = DockStyle.Top, TextAlign = ContentAlignment.MiddleCenter };
+                tile.Controls.Add(previewStates[i],0,2);
+                previews.Controls.Add(tile,i,0);
+            }
+            layout.Controls.Add(previews,0,6);
+            var refLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1 };
+            refLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            refLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            refLine.Controls.Add(new Label { Text = "Library reference", AutoSize = true, Anchor = AnchorStyles.Left },0,0);
+            refLine.Controls.Add(reference,1,0);
+            layout.Controls.Add(refLine,0,7);
+            layout.Controls.Add(status,0,8);
+            var settingsLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
+            settings.Controls.Add(settingsLayout);
+            settingsLayout.Controls.Add(new Label { Text = "Appearance", AutoSize = true });
+            theme.Items.AddRange(new object[]{"Dark","Light","System"});
+            theme.SelectedIndex = ReadTheme();
+            settingsLayout.Controls.Add(theme);
+            settingsLayout.Controls.Add(new TextBox { Dock = DockStyle.Top, Multiline = true, ReadOnly = true, Height = 190, ScrollBars = ScrollBars.Vertical,
+                Text = "UI revision 0.1.1\r\nWorker folder: " + WorkerDirectory() + Environment.NewLine +
+                    "SnapMagic: persistent browser profile; Remember password uses the browser password manager. Forget sign-in clears the profile." + Environment.NewLine +
                     "SamacSys: existing Windows Credential Manager account." + Environment.NewLine +
                     "EasyEDA: search only in this panel." });
             help.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-                Text = "Select sources and search. Select a SnapMagic hit, then Download selected. Sign in and choose Altium on the provider site. Close the browser after capture. Test placement is an experimental IntLib path check on the active schematic; verify the exact library reference first. No ZIP/LIA import or PCB placement yet." });
+                Text = "GETTING STARTED\r\n\r\nSelect sources and search. Select a result to inspect real preview images. Click an image to enlarge.\r\n\r\nSNAPMAGIC\r\nDownload model opens the provider browser. Sign in if requested, choose Altium, close after capture.\r\n\r\nADD TO DESIGN\r\nSave a test SchDoc in a PCB project, verify the exact library reference, and attach/place the captured IntLib. Run ECO to confirm the footprint. ZIP/LIA and other providers are not yet importable here." });
+            theme.SelectedIndexChanged += (_,_) => { ApplyTheme(this); SaveTheme(); };
+            ApplyTheme(this);
+            moreInfo.Click += (_,_) => OpenInformation();
             search.Click += async (_,_) => await Run(SearchAsync);
             query.KeyDown += async (_,e) => { if (e.KeyCode == Keys.Enter && pending == null) { e.SuppressKeyPress = true; await Run(SearchAsync); } };
             fetch.Click += async (_,_) => await Run(FetchAsync);
             cancel.Click += (_,_) => pending?.Cancel();
-            results.SelectedIndexChanged += (_,_) => { captured = null; reference.Clear(); UpdateSelection(); };
+            results.SelectionChanged += (_,_) => { if(populating) return; captured = null; reference.Clear(); UpdateSelection(); StartPreviews(); };
             place.Click += (_,_) => { try { Place(); } catch (Exception ex) { Report(ex.Message); } };
-            Disposed += (_,_) => pending?.Cancel();
+            Disposed += (_,_) => { pending?.Cancel(); previewPending?.Cancel(); foreach(var p in pictures) { if(p!=null) p.Image?.Dispose(); } };
             Report("Ready. SamacSys is optional while unavailable.");
         }
 
@@ -189,8 +257,9 @@ namespace AltiumRLoaderHost
         private void UpdateSelection()
         {
             if (IsDisposed) return;
-            var hit = results.SelectedItem as Hit;
+            var hit = SelectedHit;
             details.Text = hit == null ? "" : $"{hit.Mpn}\r\n{hit.Manufacturer}\r\n{hit.Description}\r\nPackage: {hit.Package}\r\nECAD: {hit.Ecad?.ToString() ?? "unknown"}; 3D: {hit.Model3d?.ToString() ?? "unknown"}";
+            moreInfo.Enabled = hit?.Source == "snap_magic";
             fetch.Enabled = pending == null && hit?.Source == "snap_magic" && hit.Ecad != false;
             place.Enabled = pending == null && captured != null && ReferenceEquals(captured.Hit,hit)
                 && Path.GetExtension(captured.Path).Equals(".intlib",StringComparison.OrdinalIgnoreCase);
@@ -253,12 +322,14 @@ namespace AltiumRLoaderHost
             if (easy.Checked) sources.Add("easyeda");
             if (snap.Checked) sources.Add("snapmagic");
             if (sources.Count == 0) throw new InvalidOperationException("Select at least one source.");
-            captured = null; results.Items.Clear(); reference.Clear(); Report("Searching...");
+            captured = null; populating=true; try { results.Rows.Clear(); } finally { populating=false; } reference.Clear(); UpdateSelection(); StartPreviews(); Report("Searching...");
             var r = await RunWorker("altiumrloader-core.exe",new[]{"catalog-search",string.Join(",",sources),text},TimeSpan.FromSeconds(150),token);
             token.ThrowIfCancellationRequested();
             if (IsDisposed) return;
             using var json = JsonDocument.Parse(r.Output);
             var messages = new List<string>();
+            populating=true;
+            try {
             foreach (var group in json.RootElement.EnumerateArray())
             {
                 string source = Str(group,"source");
@@ -268,14 +339,123 @@ namespace AltiumRLoaderHost
                 foreach (var row in group.GetProperty("items").EnumerateArray())
                 {
                     if (Str(row,"source") != source) throw new InvalidDataException("Source mismatch.");
-                    results.Items.Add(new Hit(source,Str(row,"id"),Str(row,"mpn"),Str(row,"manufacturer"),
-                        Str(row,"description"),Str(row,"package"),Flag(row,"ecad"),Flag(row,"model_3d")));
+                    var hit = new Hit(source,Str(row,"id"),Str(row,"mpn"),Str(row,"manufacturer"),
+                        Str(row,"description"),Str(row,"package"),Flag(row,"ecad"),Flag(row,"model_3d"));
+                    int index = results.Rows.Add(hit.Mpn,hit.Manufacturer,SourceLabel(hit.Source),Mark(hit.Ecad),Mark(hit.Model3d));
+                    results.Rows[index].Tag=hit;
                     count++;
                 }
                 messages.Add(source + ": " + count);
             }
+            if(results.Rows.Count>0) { results.ClearSelection(); results.CurrentCell=results.Rows[0].Cells[0]; results.Rows[0].Selected=true; }
+            } finally { populating=false; }
+            UpdateSelection(); StartPreviews();
             Report(string.Join(Environment.NewLine,messages));
-            if (results.Items.Count != 0) results.SelectedIndex = 0;
+        }
+        private static string SourceLabel(string value) => value switch { "snap_magic"=>"SnapMagic", "samac_sys"=>"SamacSys", "easy_eda"=>"EasyEDA", _=>value };
+        private static string Mark(bool? flag) => flag==true?"Yes":flag==false?"No":"?";
+        private static string ThemeFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AltiumRLoader","appearance.txt");
+        private static int ReadTheme()
+        {
+            try { if(File.Exists(ThemeFile) && int.TryParse(File.ReadAllText(ThemeFile),out int n) && n>=0 && n<=2) return n; } catch { }
+            return 0;
+        }
+        private void SaveTheme()
+        {
+            try { Directory.CreateDirectory(Path.GetDirectoryName(ThemeFile)); File.WriteAllText(ThemeFile,theme.SelectedIndex.ToString()); }
+            catch { Report("Could not save appearance setting."); }
+        }
+        private void ApplyTheme(Control control)
+        {
+            bool dark=theme.SelectedIndex==0, light=theme.SelectedIndex==1;
+            Color bg=dark?Color.FromArgb(52,52,52):light?Color.FromArgb(244,244,244):SystemColors.Control;
+            Color fg=dark?Color.FromArgb(231,231,231):light?Color.FromArgb(30,30,30):SystemColors.ControlText;
+            Color field=dark?Color.FromArgb(38,38,38):light?Color.White:SystemColors.Window;
+            Color accent=dark?Color.FromArgb(58,100,143):SystemColors.Highlight;
+            control.ForeColor=fg;
+            control.BackColor=control is PictureBox?Color.White:control is TextBox or ComboBox?field:bg;
+            if(control is Button button)
+            {
+                button.FlatStyle=FlatStyle.Flat; button.UseVisualStyleBackColor=false;
+                button.FlatAppearance.BorderColor=dark?Color.FromArgb(90,90,90):SystemColors.ControlDark;
+                button.BackColor=ReferenceEquals(button,place)?accent:dark?Color.FromArgb(68,68,68):bg;
+                if(ReferenceEquals(button,place)) button.ForeColor=Color.White;
+            }
+            if(control is CheckBox check) { check.UseVisualStyleBackColor=false; check.FlatStyle=FlatStyle.Flat; }
+            if(control is DataGridView grid)
+            {
+                grid.EnableHeadersVisualStyles=false; grid.BackgroundColor=field; grid.GridColor=dark?Color.FromArgb(73,73,73):SystemColors.ControlLight;
+                grid.DefaultCellStyle.BackColor=field; grid.DefaultCellStyle.ForeColor=fg;
+                grid.DefaultCellStyle.SelectionBackColor=accent; grid.DefaultCellStyle.SelectionForeColor=Color.White;
+                grid.ColumnHeadersDefaultCellStyle.BackColor=bg; grid.ColumnHeadersDefaultCellStyle.ForeColor=fg;
+                grid.AlternatingRowsDefaultCellStyle.BackColor=dark?Color.FromArgb(45,45,45):light?Color.FromArgb(246,246,246):field;
+            }
+            foreach(Control child in control.Controls) ApplyTheme(child);
+        }
+        private void OpenInformation()
+        {
+            try
+            {
+                var hit=SelectedHit;
+                if(hit?.Source!="snap_magic") return;
+                string url=$"https://www.snapeda.com/parts/{Segment(hit.Mpn)}/{Segment(hit.Manufacturer)}/view-part/";
+                Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+            }
+            catch(Exception ex) { Report(ex.Message); }
+        }
+        private void ShowPreview(int index,string title)
+        {
+            if(pictures[index].Image==null) return;
+            using var image=new Bitmap(pictures[index].Image);
+            using var dialog=new Form { Text=title, Width=700,Height=580,StartPosition=FormStartPosition.CenterParent };
+            dialog.Controls.Add(new PictureBox { Dock=DockStyle.Fill,Image=image,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.White });
+            dialog.ShowDialog(this);
+        }
+        private async void StartPreviews()
+        {
+            previewPending?.Cancel();
+            previewPending=null;
+            var hit=SelectedHit;
+            for(int i=0;i<3;i++)
+            {
+                var old=pictures[i].Image; pictures[i].Image=null; old?.Dispose();
+                previewStates[i].Text=hit==null?"Select component":hit.Source=="easy_eda"?"Not supported":"Loading...";
+            }
+            if(hit==null || hit.Source=="easy_eda" || IsDisposed) return;
+            using var cts=new CancellationTokenSource();
+            previewPending=cts;
+            try
+            {
+                var r=await RunWorker("altiumrloader-core.exe",new[]{"catalog-preview",hit.Source,hit.Id,hit.Mpn,hit.Manufacturer},TimeSpan.FromSeconds(75),cts.Token);
+                if(cts.IsCancellationRequested || IsDisposed || !ReferenceEquals(SelectedHit,hit) || !ReferenceEquals(previewPending,cts)) return;
+                if(r.Exit!=0) throw new InvalidDataException("Preview worker failed.");
+                using var data=JsonDocument.Parse(r.Output);
+                var rows=data.RootElement;
+                if(rows.GetArrayLength()!=3) throw new InvalidDataException("Invalid preview response.");
+                for(int i=0;i<3;i++)
+                {
+                    var item=rows[i];
+                    string encoded=Str(item,"png");
+                    if(encoded.Length==0) { previewStates[i].Text=Str(item,"error"); continue; }
+                    try
+                    {
+                        if(encoded.Length>2800000) throw new InvalidDataException();
+                        byte[] bytes=Convert.FromBase64String(encoded);
+                        if(bytes.Length<33 || bytes.Length>2*1024*1024 || !bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}) || !bytes.AsSpan(8,8).SequenceEqual(new byte[]{0,0,0,13,73,72,68,82})) throw new InvalidDataException();
+                        uint w=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16,4));
+                        uint height=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20,4));
+                        if(w==0||height==0||w>2048||height>2048) throw new InvalidDataException();
+                        using var stream=new MemoryStream(bytes);
+                        using var image=Image.FromStream(stream,false,true);
+                        pictures[i].Image=new Bitmap(image);
+                        previewStates[i].Text="Click to enlarge";
+                    }
+                    catch { previewStates[i].Text="Invalid preview"; }
+                }
+            }
+            catch(OperationCanceledException) { if(!cts.IsCancellationRequested && !IsDisposed && ReferenceEquals(previewPending,cts)) foreach(var label in previewStates) label.Text="Timed out"; }
+            catch { if(!cts.IsCancellationRequested && !IsDisposed && ReferenceEquals(previewPending,cts)) foreach(var label in previewStates) label.Text="Unavailable"; }
+            finally { if(ReferenceEquals(previewPending,cts)) previewPending=null; }
         }
         private static string Segment(string text)
         {
@@ -285,7 +465,7 @@ namespace AltiumRLoaderHost
         }
         private async Task FetchAsync(CancellationToken token)
         {
-            if (results.SelectedItem is not Hit hit || hit.Source != "snap_magic" || hit.Ecad == false) return;
+            if (SelectedHit is not Hit hit || hit.Source != "snap_magic" || hit.Ecad == false) return;
             captured = null; reference.Clear();
             string url = $"https://www.snapeda.com/parts/{Segment(hit.Mpn)}/{Segment(hit.Manufacturer)}/view-part/";
             string captureId = Guid.NewGuid().ToString("N");
@@ -301,16 +481,16 @@ namespace AltiumRLoaderHost
             string expected = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "AltiumRLoader","browser-probe","captures",captureId,"model"+ext));
             string actual = Path.GetFullPath(Str(record,"path"));
-            if (!string.Equals(actual,expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Capture path mismatch.");
+            if (!string.Equals(actual,expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("CapturedLibrary path mismatch.");
             var file = new FileInfo(actual);
             if (!file.Exists || file.Length <= 0 || file.Length > 64L*1024*1024 || file.Length != record.GetProperty("bytes").GetInt64()
-                || (file.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Capture file mismatch.");
+                || (file.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("CapturedLibrary file mismatch.");
             if (!string.Equals(Str(record,"source_filename"),hit.Mpn+ext,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Downloaded filename does not identify the selected MPN; retained in captures, not eligible for placement.");
             // The file is not a trusted library merely because its header matched.
             // Keep the exact hash to detect changes before the explicit placement test.
             string hash = Hash(actual);
-            captured = new Capture(hit,actual,hash,Str(record,"source_filename"));
+            captured = new CapturedLibrary(hit,actual,hash,Str(record,"source_filename"));
             reference.Text = hit.Mpn;
             Report("Captured " + ext + ", " + file.Length + " bytes. " +
                 (ext == ".intlib" ? "Confirm exact LibReference before the placement test." : "Automatic import of this format is not implemented."));
@@ -323,7 +503,7 @@ namespace AltiumRLoaderHost
         // Preserve the provider library name. Copy the complete IntLib, not just
         // the symbol, to a project-owned path before asking Altium to place it.
         // Never overwrite a pre-existing, different library.
-        private static string CopyToProject(Capture item, string projectFile)
+        private static string CopyToProject(CapturedLibrary item, string projectFile)
         {
             string filename = item.OriginalName;
             if (string.IsNullOrWhiteSpace(filename) || filename != Path.GetFileName(filename)
@@ -356,7 +536,7 @@ namespace AltiumRLoaderHost
 
         private void Place()
         {
-            if (pending != null || placing || captured == null || !ReferenceEquals(captured.Hit,results.SelectedItem)) return;
+            if (pending != null || placing || captured == null || !ReferenceEquals(captured.Hit,SelectedHit)) return;
             var item = captured;
             string name = reference.Text.Trim();
             if (name.Length == 0 || name.IndexOfAny(new[]{'|','\r','\n','='}) >= 0 || item.Path.IndexOf('|') >= 0

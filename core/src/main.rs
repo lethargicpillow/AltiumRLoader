@@ -9,7 +9,7 @@ mod probe {
     use altiumrloader_core::{samacsys::{Credentials, Provider}, vault, catalog, easyeda, snapmagic};
     use std::{error::Error, io::{self, Write}, path::Path};
 
-    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
+    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  catalog-preview SOURCE ID MPN MANUFACTURER\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
 
     fn prompt() -> Result<Credentials, Box<dyn Error>> {
         print!("SamacSys email: ");
@@ -35,6 +35,10 @@ mod probe {
     pub async fn run() -> Result<(), Box<dyn Error>> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         match args.first().map(String::as_str) {
+            Some("catalog-preview") if args.len() == 5 => {
+                let images = altiumrloader_core::preview::get(&args[1],&args[2],&args[3],&args[4]).await;
+                println!("{}",serde_json::to_string(&images)?);
+            }
             Some("catalog-search") if args.len() == 3 => {
                 let sources = catalog::selection(&args[1])?;
                 let account = if sources.contains(&catalog::Source::SamacSys) {

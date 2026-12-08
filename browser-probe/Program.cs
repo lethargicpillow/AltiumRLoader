@@ -1,3 +1,7 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Text.Json;
@@ -37,7 +41,9 @@ internal sealed class BrowserForm : Form
     private readonly Button partButton = new() { Text = "Selected component", AutoSize = true, Enabled = false };
     private readonly Button loginButton = new() { Text = "Sign in", AutoSize = true, Enabled = false };
     private readonly Button clearButton = new() { Text = "Forget sign-in", AutoSize = true, Enabled = false };
+    private readonly CheckBox remember = new() { Text = "Remember password", AutoSize = true, Enabled = false };
     private bool clearing;
+    private string RememberFile => Path.Combine(root,"remember-password.txt");
     private readonly Uri part;
     private readonly string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AltiumRLoader", "browser-probe");
     private readonly string runId;
@@ -52,11 +58,20 @@ internal sealed class BrowserForm : Form
         Text = "AltiumRLoader - SnapMagic browser probe";
         Width = 1200; Height = 850;
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42 };
-        bar.Controls.AddRange(new Control[] { loginButton, partButton, clearButton });
+        bar.Controls.AddRange(new Control[] { loginButton, partButton, clearButton, remember });
         Controls.Add(web); Controls.Add(status); Controls.Add(bar);
         loginButton.Click += (_, _) => web.CoreWebView2.Navigate("https://www.snapeda.com/account/login/");
         partButton.Click += (_, _) => web.CoreWebView2.Navigate(part.AbsoluteUri);
         clearButton.Click += async (_, _) => await ForgetSignIn();
+        remember.CheckedChanged += (_,_) =>
+        {
+            if (web.CoreWebView2 == null || !remember.Enabled) return;
+            try {
+                web.CoreWebView2.Settings.IsPasswordAutosaveEnabled = remember.Checked;
+                Directory.CreateDirectory(root);
+                File.WriteAllText(RememberFile,remember.Checked ? "1" : "0");
+            } catch (Exception ex) { status.Text = "Password setting failed: " + ex.GetType().Name; }
+        };
         Shown += async (_, _) => await Initialize();
         FormClosing += (_, _) =>
         {
@@ -81,7 +96,11 @@ internal sealed class BrowserForm : Form
             await web.EnsureCoreWebView2Async(env, options);
             if (IsDisposed) return;
             var core = web.CoreWebView2;
-            core.Settings.IsPasswordAutosaveEnabled = false;
+            // Dedicated profile; browser-owned password manager prompts before saving.
+            // No password or cookie extraction, no automatic form submission.
+            remember.Checked = !File.Exists(RememberFile) || File.ReadAllText(RememberFile).Trim() == "1";
+            core.Settings.IsPasswordAutosaveEnabled = remember.Checked;
+            remember.Enabled = true;
             core.Settings.IsGeneralAutofillEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
@@ -119,7 +138,7 @@ internal sealed class BrowserForm : Form
         if (MessageBox.Show(this, "Clear the dedicated SnapMagic browser profile, including saved session and site preferences? Downloaded models are kept.",
                 "Forget sign-in", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
         clearing = true;
-        clearButton.Enabled = loginButton.Enabled = partButton.Enabled = false;
+        clearButton.Enabled = loginButton.Enabled = partButton.Enabled = remember.Enabled = false;
         try
         {
             // Navigate away before clearing to avoid page scripts recreating storage.
@@ -138,6 +157,9 @@ internal sealed class BrowserForm : Form
             }
             finally { core.NavigationCompleted -= completed; }
             await core.Profile.ClearBrowsingDataAsync();
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            remember.Checked = false;
+            File.WriteAllText(RememberFile,"0");
             if (!IsDisposed) { status.Text = "Local browser profile cleared. Sign in again when needed."; }
         }
         catch (Exception ex)
@@ -147,7 +169,7 @@ internal sealed class BrowserForm : Form
         finally
         {
             clearing = false;
-            if (!IsDisposed) clearButton.Enabled = loginButton.Enabled = partButton.Enabled = true;
+            if (!IsDisposed) clearButton.Enabled = loginButton.Enabled = partButton.Enabled = remember.Enabled = true;
         }
     }
 
