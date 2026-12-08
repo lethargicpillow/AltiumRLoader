@@ -125,7 +125,7 @@ namespace AltiumRLoaderHost
         {
             public override string ToString() => $"{Mpn} — {Manufacturer} [{Source}]";
         }
-        private sealed record Capture(Hit Hit, string Path, string Sha256);
+        private sealed record Capture(Hit Hit, string Path, string Sha256, string OriginalName);
 
         public LoaderForm()
         {
@@ -310,7 +310,7 @@ namespace AltiumRLoaderHost
             // The file is not a trusted library merely because its header matched.
             // Keep the exact hash to detect changes before the explicit placement test.
             string hash = Hash(actual);
-            captured = new Capture(hit,actual,hash);
+            captured = new Capture(hit,actual,hash,Str(record,"source_filename"));
             reference.Text = hit.Mpn;
             Report("Captured " + ext + ", " + file.Length + " bytes. " +
                 (ext == ".intlib" ? "Confirm exact LibReference before the placement test." : "Automatic import of this format is not implemented."));
@@ -320,6 +320,40 @@ namespace AltiumRLoaderHost
             using var file = File.OpenRead(path);
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file));
         }
+        // Preserve the provider library name. Copy the complete IntLib, not just
+        // the symbol, to a project-owned path before asking Altium to place it.
+        // Never overwrite a pre-existing, different library.
+        private static string CopyToProject(Capture item, string projectFile)
+        {
+            string filename = item.OriginalName;
+            if (string.IsNullOrWhiteSpace(filename) || filename != Path.GetFileName(filename)
+                || filename.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                || !filename.EndsWith(".intlib", StringComparison.OrdinalIgnoreCase)
+                || filename.EndsWith(" ", StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid original IntLib filename.");
+            if (item.Hit.Source != "snap_magic" || item.Hit.Id.Length == 0
+                || !item.Hit.Id.All(c => c >= '0' && c <= '9'))
+                throw new InvalidDataException("Invalid provider component ID.");
+            string dir = Path.Combine(Path.GetDirectoryName(projectFile), "Libraries", "AltiumRLoader",
+                "SnapMagic", item.Hit.Id, item.Sha256);
+            string destination = Path.Combine(dir,filename);
+            if (destination.IndexOf('|') >= 0) throw new InvalidOperationException("Project library path contains a command separator.");
+            Directory.CreateDirectory(dir);
+            if (!File.Exists(destination))
+            {
+                string temporary = Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+                try
+                {
+                    File.Copy(item.Path,temporary,false);
+                    if (Hash(temporary) != item.Sha256) throw new InvalidDataException("Captured library changed during copy.");
+                    File.Move(temporary,destination,false);
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            }
+            if (Hash(destination) != item.Sha256) throw new InvalidDataException("Project library differs from the capture; no overwrite performed.");
+            return destination;
+        }
+
         private void Place()
         {
             if (pending != null || placing || captured == null || !ReferenceEquals(captured.Hit,results.SelectedItem)) return;
@@ -333,7 +367,13 @@ namespace AltiumRLoaderHost
             if (doc == null || doc.GetBeingClosed() || !string.Equals(doc.GetKind(),"SCH",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Activate a test schematic first.");
             string document = doc.GetFileName();
-            if (MessageBox.Show("Experimental placement from captured IntLib.\r\nConfirm the selected library and exact symbol reference: " +
+            var workspace = GlobalVars.DXPWorkSpace;
+            var targetDocument = workspace == null ? null : workspace.DM_GetDocumentFromPath(document);
+            var project = targetDocument == null ? null : targetDocument.DM_Project();
+            string projectPath = project == null ? "" : project.DM_ProjectFullPath();
+            if (!File.Exists(document) || !File.Exists(projectPath) || !string.Equals(Path.GetExtension(projectPath),".PrjPcb",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Save the active schematic as part of a PCB project before placement.");
+            if (MessageBox.Show("Attach the complete IntLib to the active PCB project before placement.\r\nConfirm the exact symbol reference: " +
                 name + "\r\nThe library has only preliminary signature validation. Use a test schematic.",
                 "AltiumRLoader",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning) != DialogResult.OK) return;
             view = GlobalVars.Client.GetCurrentView();
@@ -344,9 +384,47 @@ namespace AltiumRLoaderHost
             placing = true;
             try
             {
+                // DXP access stays on the Altium UI thread. Re-resolve the project
+                // after the confirmation; never attach to a newly focused project.
+                workspace = GlobalVars.DXPWorkSpace;
+                targetDocument = workspace == null ? null : workspace.DM_GetDocumentFromPath(document);
+                project = targetDocument == null ? null : targetDocument.DM_Project();
+                if (project == null || !string.Equals(project.DM_ProjectFullPath(),projectPath,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Active PCB project changed.");
+                string library = CopyToProject(item,projectPath);
+                bool attached = false;
+                for (int i=0;i<project.DM_LogicalDocumentCount();i++)
+                {
+                    var member=project.DM_LogicalDocuments(i);
+                    if (member!=null && string.Equals(member.DM_FullPath(),library,StringComparison.OrdinalIgnoreCase))
+                    { attached=true; break; }
+                    // Do not silently add an alternate revision of an identically named library.
+                    if (member!=null && string.Equals(Path.GetFileName(member.DM_FullPath()),item.OriginalName,StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Project already contains a different library with the same name.");
+                }
+                if (!attached)
+                {
+                    project.DM_AddSourceDocument(library);
+                    for (int i=0;i<project.DM_LogicalDocumentCount();i++)
+                    {
+                        var member=project.DM_LogicalDocuments(i);
+                        if (member!=null && string.Equals(member.DM_FullPath(),library,StringComparison.OrdinalIgnoreCase))
+                        { attached=true; break; }
+                    }
+                }
+                // Refuse to place a second unlinked symbol if the DXP project
+                // manager does not expose the attached compiled library.
+                if (!attached)
+                    throw new InvalidOperationException("IntLib copied, but project membership could not be confirmed. Verify Libraries in Projects before placing.");
+                Trace.Write("Project IntLib attached: "+Path.GetFileName(library));
+                view = GlobalVars.Client.GetCurrentView();
+                doc = view == null ? null : view.GetOwnerDocument();
+                if (doc == null || doc.GetBeingClosed() || !string.Equals(doc.GetKind(),"SCH",StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(document,doc.GetFileName(),StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Active schematic changed during library attachment.");
                 view.SetFocus();
-                Utils.RunCommand("IntegratedLibrary:PlaceLibraryComponent","LibReference="+name+"|Library="+item.Path,view);
-                Report("Placement command returned. Verify the cursor and symbol/footprint in the schematic.");
+                Utils.RunCommand("IntegratedLibrary:PlaceLibraryComponent","LibReference="+name+"|Library="+library,view);
+                Report("IntLib attached. Verify placement and ECO into PCB, then save the project.");
             }
             finally { placing = false; }
         }
