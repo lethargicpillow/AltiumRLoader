@@ -98,13 +98,21 @@ impl Provider {
     pub async fn search(&self, credentials: &Credentials, keywords: &str, exact: bool)
         -> Result<Vec<Part>, Error>
     {
+        let body = self.search_body(credentials, keywords).await?;
+        parse_search(&body, keywords.trim(), exact)
+    }
+    async fn search_body(&self, credentials: &Credentials, keywords: &str) -> Result<Vec<u8>, Error> {
         let keywords = keywords.trim();
         if keywords.is_empty() || keywords.len() > 1024 || keywords.chars().any(char::is_control) {
             return Err(Error::Input);
         }
-        let body = self.get("/ga/search.php", &[("kws", keywords), ("v", "1")],
-            Some(credentials), SEARCH_MAX).await?;
-        parse_search(&body, keywords, exact)
+        self.get("/ga/search.php", &[("kws", keywords), ("v", "1")],
+            Some(credentials), SEARCH_MAX).await
+    }
+    /// Explicit live diagnostic; no raw body, headers, URL or credential values emitted.
+    pub async fn diagnose_search(&self, credentials: &Credentials, keywords: &str) -> Result<Value, Error> {
+        let body = self.search_body(credentials, keywords).await?;
+        Ok(search_diagnostic(&body))
     }
     pub async fn cb(&self, credentials: &Credentials, id: &str, altium_symbols: bool)
         -> Result<Vec<u8>, Error>
@@ -237,6 +245,110 @@ pub fn parse_search(body: &[u8], keywords: &str, exact: bool) -> Result<Vec<Part
     Ok(out)
 }
 
+// Diagnostic output is deliberately structural: never emit arbitrary remote keys,
+// strings, part IDs, descriptions, URLs or response snippets.
+fn value_kind(v: Option<&Value>) -> &'static str {
+    match v {
+        None => "missing",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "bool",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+fn flag_shape(v: Option<&Value>) -> &'static str {
+    match v {
+        Some(Value::Bool(true)) => "bool:true",
+        Some(Value::Bool(false)) => "bool:false",
+        Some(Value::Number(n)) if n.as_u64()==Some(0) => "number:0",
+        Some(Value::Number(n)) if n.as_u64()==Some(1) => "number:1",
+        Some(Value::String(s)) => match s.as_str() {
+            "0"=>"string:0", "1"=>"string:1", "true"=>"string:true", "false"=>"string:false",
+            "True"=>"string:True", "False"=>"string:False", "Y"=>"string:Y", "N"=>"string:N",
+            "yes"=>"string:yes", "no"=>"string:no", "null"=>"string:null", ""=>"string:empty",
+            _=>"string:other",
+        },
+        _=>value_kind(v),
+    }
+}
+fn search_diagnostic(body: &[u8]) -> Value {
+    use serde_json::json;
+    use std::collections::BTreeMap;
+    let bom = body.starts_with(b"\xef\xbb\xbf");
+    let plain = if bom { &body[3..] } else { body };
+    let leading = plain.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(plain.len());
+    let trimmed = &plain[leading..];
+    let kind = if trimmed.starts_with(b"<") { "markup" }
+        else if trimmed.starts_with(b"Error:") { "provider-error" }
+        else if trimmed.starts_with(b"{") { "object-like" }
+        else if trimmed.starts_with(b"[") { "array-like" }
+        else if trimmed.starts_with(b"\x1f\x8b") { "gzip" }
+        else if trimmed.is_empty() { "empty" }
+        else { "other" };
+    let mut report = json!({
+        "response_bytes": body.len(), "utf8_bom": bom, "body_kind":kind,
+        "parser_result": match parse_search(body,"",false) {
+            Ok(rows)=>json!({"ok":true,"rows":rows.len()}),
+            Err(e)=>json!({"ok":false,"error":e.to_string()}),
+        }
+    });
+    let data: Value = match serde_json::from_slice(plain) {
+        Ok(v)=>v,
+        Err(e)=>{
+            report["json_error"]=json!({"category":format!("{:?}",e.classify()),"line":e.line(),"column":e.column()});
+            return report;
+        }
+    };
+    report["root_type"]=json!(value_kind(Some(&data)));
+    let root = match data.as_object() {
+        Some(r)=>r,
+        None=>{
+            if let Some(a)=data.as_array() { report["root_array_length"]=json!(a.len()); }
+            return report;
+        }
+    };
+    let recognized = ["PartCount","Parts","ROOT","root","data","result","results","error","Error","message","status","partCount","parts","count"];
+    report["known_root_fields"]=json!(recognized.iter().filter(|k|root.contains_key(**k)).map(|k|(*k,value_kind(root.get(*k)))).collect::<BTreeMap<_,_>>());
+    report["root_field_count"]=json!(root.len());
+    let root = root.get("ROOT").and_then(Value::as_object)
+        .or_else(||root.get("data").and_then(Value::as_object))
+        .unwrap_or(root);
+    let count=root.get("PartCount").or_else(||root.get("partCount"));
+    report["count_type"]=json!(value_kind(count));
+    report["count_numeric"]=json!(count.and_then(|v|v.as_u64().or_else(||v.as_str()?.parse::<u64>().ok())));
+    let parts=root.get("Parts").or_else(||root.get("parts"));
+    report["parts_type"]=json!(value_kind(parts));
+    let mut rows: Vec<(&str,&Value)> = Vec::new();
+    if let Some(obj)=parts.and_then(Value::as_object) {
+        rows.extend(obj.iter().map(|(k,v)|(k.as_str(),v)));
+    } else if let Some(arr)=parts.and_then(Value::as_array) {
+        rows.extend(arr.iter().map(|v|("",v)));
+    }
+    report["parts_entries"]=json!(rows.len());
+    let mut shapes: BTreeMap<String,usize>=BTreeMap::new();
+    let mut invalid_ids=0usize;
+    for (key,row) in rows {
+        let id_ok=key.strip_prefix("pid").is_some_and(|id|validate_id(id).is_ok());
+        if !id_ok { invalid_ids+=1; }
+        let Some(p)=row.as_object() else {
+            *shapes.entry(format!("row:{}",value_kind(Some(row)))).or_default()+=1;
+            continue;
+        };
+        let mut shape=Vec::new();
+        for field in ["PartNumber","Manufacturer","Description","Symbol","Have3D","Image3D","Footprint","Version","PartID","ID"] {
+            let v=p.get(field);
+            let k=if field=="Have3D" || field=="Symbol" {flag_shape(v)}else{value_kind(v)};
+            shape.push(format!("{field}={k}"));
+        }
+        *shapes.entry(shape.join("; ")).or_default()+=1;
+    }
+    report["non_pid_keys"]=json!(invalid_ids);
+    report["row_shapes"]=json!(shapes);
+    report
+}
+
 // Preliminary wire validation, NOT the future typed CB parser.
 fn validate_cb(body: &[u8]) -> Result<(), Error> {
     let s = std::str::from_utf8(body).map_err(|_| Error::Format)?;
@@ -287,6 +399,27 @@ mod tests {
         assert!(parse_search(br#"{"PartCount":0}"#, "", false).unwrap().is_empty());
         assert!(parse_search(b"<html>", "", false).is_err());
         assert!(parse_search(br#"{"PartCount":1,"Parts":{"pid/1":{}}}"#, "", false).is_err());
+    }
+    #[test]
+    fn search_diagnostic_redacts_remote_values() {
+        let body=br#"{"PartCount":1,"Parts":{"pid123":{"PartNumber":"secret-mpn","Manufacturer":"secret-maker","Symbol":true,"Have3D":"Yes","Description":"secret-text","Image3D":"https://secret-url"}},"secret-key":"secret-value"}"#;
+        let d=search_diagnostic(body);
+        let output=d.to_string();
+        assert_eq!(d["parts_entries"],1);
+        assert!(output.contains("Symbol=bool:true"));
+        assert!(output.contains("Have3D=string:other"));
+        assert_eq!(d["parser_result"]["ok"],false);
+        for secret in ["secret-mpn","secret-maker","secret-text","secret-url","secret-key","secret-value","pid123"] {
+            assert!(!output.contains(secret));
+        }
+    }
+    #[test]
+    fn search_diagnostic_handles_non_json_and_bom() {
+        assert_eq!(search_diagnostic(b"<html>secret</html>")["body_kind"],"markup");
+        assert!(!search_diagnostic(b"<html>secret</html>").to_string().contains("secret"));
+        assert_eq!(search_diagnostic(b"\xef\xbb\xbf{\"PartCount\":0}")["utf8_bom"],true);
+        assert_eq!(search_diagnostic(b"{\"PartCount\":0}")["parser_result"]["ok"],true);
+        assert_eq!(search_diagnostic(b"[]")["root_type"],"array");
     }
     #[test]
     fn model_response_checks() {
