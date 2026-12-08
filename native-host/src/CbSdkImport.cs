@@ -484,7 +484,7 @@ namespace AltiumRLoaderHost
             var origin=Need(model.Internal_GetOrigin(),"STEP origin");
             long x=(long)origin.GetX()-ox,y=(long)origin.GetY()-oy;
             double rx=0,ry=0,rz=0;int dz=0;
-            model.GetState(ref rx,ref ry,ref rz,ref dz);
+            model.GetState(out rx,out ry,out rz,out dz);
             bool AngleMatches(double actual,double expected)=>double.IsFinite(actual)&&Math.Abs(Math.IEEERemainder(actual-expected,360.0))<=0.0011;
             if(Math.Abs(x-Mm(t[0]))>1||Math.Abs(y-Mm(t[1]))>1||Math.Abs((long)dz-Mm(t[2]))>1||
                 !AngleMatches(rx,r[0])||!AngleMatches(ry,r[1])||!AngleMatches(rz,r[2]))
