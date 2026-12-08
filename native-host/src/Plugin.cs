@@ -143,8 +143,19 @@ namespace AltiumRLoaderHost
     internal sealed class PanelActionButton:Button
     {
         internal bool Dark {get;set;}
+        internal bool NavigationLayout {get;set;}
+        private bool navHover,navPressed;
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);navHover=true;if(NavigationLayout)Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);navHover=false;navPressed=false;if(NavigationLayout)Invalidate();}
+        protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);navPressed=e.Button==MouseButtons.Left;if(NavigationLayout)Invalidate();}
+        protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);navPressed=false;if(NavigationLayout)Invalidate();}
+        protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);navPressed=false;if(NavigationLayout)Invalidate();}
         protected override void OnPaint(PaintEventArgs e)
         {
+            if(NavigationLayout){
+                PaintNavigation(e.Graphics);
+                return;
+            }
             base.OnPaint(e);
             if(Enabled||!Dark)return;
             using var fill=new SolidBrush(Color.FromArgb(49,49,49));
@@ -153,6 +164,37 @@ namespace AltiumRLoaderHost
             if(Width>1&&Height>1)e.Graphics.DrawRectangle(border,0,0,Width-1,Height-1);
             TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Color.FromArgb(155,155,155),
                 TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        }
+        private void PaintNavigation(Graphics g)
+        {
+            // Fixed shared image and text rectangles, independent of the
+            // native Button layout's per-label measurement and image offset.
+            int scale(int value)=>Math.Max(1,(int)Math.Round(value*DeviceDpi/96.0));
+            Color background=navPressed?ControlPaint.Dark(BackColor,.12f):
+                navHover?ControlPaint.Light(BackColor,.08f):BackColor;
+            using var fill=new SolidBrush(background);
+            g.FillRectangle(fill,ClientRectangle);
+            if(Width>1&&Height>1){
+                using var border=new Pen(FlatAppearance.BorderColor);
+                g.DrawRectangle(border,0,0,Width-1,Height-1);
+            }
+            int labelHeight=Math.Max(Font.Height+scale(2),scale(15));
+            int gap=scale(3);
+            int inset=scale(4);
+            int iconSize=Math.Max(0,Math.Min(scale(32),Math.Min(Width-2*inset,Height-2*inset-labelHeight-gap)));
+            int total=labelHeight+(iconSize>0?iconSize+gap:0);
+            int top=Math.Max(0,(Height-total)/2);
+            if(Image!=null&&iconSize>0){
+                var rect=new Rectangle((Width-iconSize)/2,top,iconSize,iconSize);
+                g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.DrawImage(Image,rect);
+            }
+            int labelTop=top+(iconSize>0?iconSize+gap:0);
+            TextRenderer.DrawText(g,Text,Font,new Rectangle(0,labelTop,Width,labelHeight),
+                ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
+                TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix);
+            if(Focused&&ShowFocusCues&&Width>8&&Height>8)
+                ControlPaint.DrawFocusRectangle(g,new Rectangle(3,3,Width-6,Height-6),ForeColor,background);
         }
     }
 
@@ -218,7 +260,7 @@ namespace AltiumRLoaderHost
             {
                 int index=i;
                 navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
-                var button = new PanelActionButton { Text=new[]{"Components","Settings","Help"}[i], Dock=DockStyle.Fill,
+                var button = new PanelActionButton { Text=new[]{"Components","Settings","Help"}[i], NavigationLayout=true, Dock=DockStyle.Fill,
                     AutoSize=false,MinimumSize=Size.Empty,Margin=new Padding(2),Padding=new Padding(0,1,0,1),
                     TextImageRelation=TextImageRelation.ImageAboveText,TextAlign=ContentAlignment.MiddleCenter,ImageAlign=ContentAlignment.MiddleCenter };
                 navButtons.Add(button);
