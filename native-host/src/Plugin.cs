@@ -22,7 +22,7 @@ namespace CSharpPlugin
     {
         public object InvokePluginFactory(IClient client)
         {
-            AltiumRLoaderHost.Trace.Write("factory entered; CLR=" + Environment.Version);
+            AltiumRLoaderHost.Trace.Write("factory entered; CLR=" + Environment.Version + "; " + AltiumRLoaderHost.BuildIdentity.Description);
             try { return new AltiumRLoaderHost.LoaderModule(); }
             catch (Exception ex) { AltiumRLoaderHost.Trace.Write(ex.ToString()); throw; }
         }
@@ -31,6 +31,14 @@ namespace CSharpPlugin
 
 namespace AltiumRLoaderHost
 {
+    internal static class BuildIdentity
+    {
+        internal static readonly System.Reflection.Assembly Assembly = typeof(BuildIdentity).Assembly;
+        internal static string Revision => ((System.Reflection.AssemblyInformationalVersionAttribute)
+            System.Attribute.GetCustomAttribute(Assembly,typeof(System.Reflection.AssemblyInformationalVersionAttribute)))?.InformationalVersion ?? "unknown";
+        internal static string Description => "version=" + Revision + "; MVID=" + Assembly.ManifestModule.ModuleVersionId + "; path=" + Assembly.Location;
+    }
+
     internal static class Trace
     {
         internal static void Write(string message)
@@ -228,7 +236,7 @@ namespace AltiumRLoaderHost
             theme.SelectedIndex = ReadTheme();
             settingsLayout.Controls.Add(theme);
             settingsLayout.Controls.Add(new TextBox { Dock = DockStyle.Top, Multiline = true, ReadOnly = true, Height = 190, ScrollBars = ScrollBars.Vertical,
-                Text = "UI revision 0.1.1\r\nWorker folder: " + WorkerDirectory() + Environment.NewLine +
+                Text = "UI revision 0.1.1\r\nBuild: " + BuildIdentity.Revision + "\r\nLoaded DLL: " + BuildIdentity.Assembly.Location + "\r\nWorker folder: " + WorkerDirectory() + Environment.NewLine +
                     "SnapMagic: persistent browser profile; Remember password uses the browser password manager. Forget sign-in clears the profile." + Environment.NewLine +
                     "SamacSys: existing Windows Credential Manager account." + Environment.NewLine +
                     "EasyEDA: search only in this panel." });
@@ -244,7 +252,8 @@ namespace AltiumRLoaderHost
             results.SelectionChanged += (_,_) => { if(populating) return; captured = null; reference.Clear(); UpdateSelection(); StartPreviews(); };
             place.Click += (_,_) => { try { Place(); } catch (Exception ex) { Report(ex.Message); } };
             Disposed += (_,_) => { pending?.Cancel(); previewPending?.Cancel(); foreach(var p in pictures) { if(p!=null) p.Image?.Dispose(); } };
-            Report("Ready. SamacSys is optional while unavailable.");
+            Trace.Write("ALL-style panel constructed; " + BuildIdentity.Description);
+            Report("Ready | " + BuildIdentity.Revision);
         }
 
         private static string WorkerDirectory()
