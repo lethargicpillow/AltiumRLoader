@@ -1,0 +1,22 @@
+name: PowerShell syntax
+on: [push, pull_request]
+jobs:
+  parse:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse scripts with Windows PowerShell
+        shell: powershell
+        run: |
+          $failed = $false
+          Get-ChildItem -Path . -Filter '*.ps1' -Recurse -File | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0) {
+              $failed = $true
+              Write-Host $_.FullName
+              $errors | ForEach-Object { Write-Host $_.ToString() }
+            }
+          }
+          if ($failed) { exit 1 }
