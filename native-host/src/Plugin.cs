@@ -164,7 +164,7 @@ namespace AltiumRLoaderHost
             layout.Controls.Add(status,0,7);
             settings.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
                 Text = "Worker folder: " + WorkerDirectory() + Environment.NewLine +
-                    "SnapMagic: isolated browser, session only." + Environment.NewLine +
+                    "SnapMagic: dedicated persistent browser profile; Forget sign-in clears local session." + Environment.NewLine +
                     "SamacSys: existing Windows Credential Manager account." + Environment.NewLine +
                     "EasyEDA: search only in this panel." });
             help.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
