@@ -664,7 +664,16 @@ namespace AltiumRLoaderHost
                 g.DrawEllipse(pen,5,5,16,16);g.DrawEllipse(pen,10,10,6,6);
                 for(int i=0;i<8;i++){double a=i*Math.PI/4;g.DrawLine(pen,(float)(13+8*Math.Cos(a)),(float)(13+8*Math.Sin(a)),(float)(13+11*Math.Cos(a)),(float)(13+11*Math.Sin(a)));}
             }else{
-                g.DrawEllipse(pen,2,2,22,22);g.DrawArc(pen,8,6,10,9,180,270);g.DrawLine(pen,13,15,13,17);g.DrawLine(pen,13,20,13,20.5f);
+                // Match the gear's 22-unit outer diameter and center the
+                // question mark optically; the old arc ended at the right
+                // edge, leaving a disconnected vertical stroke.
+                g.DrawEllipse(pen,2,2,22,22);
+                using var question=new System.Drawing.Drawing2D.GraphicsPath();
+                question.AddBezier(9,10,9,5.5f,17,5.5f,17,10);
+                question.AddBezier(17,10,17,13,13,13,13,15.8f);
+                g.DrawPath(pen,question);
+                using var dot=new SolidBrush(color);
+                g.FillEllipse(dot,11.9f,18.3f,2.2f,2.2f);
             }
             return bitmap;
         }
