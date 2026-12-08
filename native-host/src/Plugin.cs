@@ -239,6 +239,17 @@ namespace AltiumRLoaderHost
             theme.Items.AddRange(new object[]{"Dark","Light","System"});
             theme.SelectedIndex = ReadTheme();
             settingsLayout.Controls.Add(theme);
+            var importCbTest = new Button { Text = "Import CB JSON (SDK test)", Dock = DockStyle.Top, AutoSize = true };
+            importCbTest.Click += (_,_) =>
+            {
+                if (pending != null || placing || IsDisposed) return;
+                placing = true;
+                importCbTest.Enabled = false;
+                try { CbSdkImport.RunDialog(this); }
+                catch (Exception ex) { Trace.Write("CB SDK test failed: " + ex); MessageBox.Show(this, ex.Message, "CB SDK test", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                finally { placing = false; if (!IsDisposed) importCbTest.Enabled = true; }
+            };
+            settingsLayout.Controls.Add(importCbTest);
             settingsLayout.Controls.Add(new TextBox { Dock = DockStyle.Top, Multiline = true, ReadOnly = true, Height = 190, ScrollBars = ScrollBars.Vertical,
                 Text = "UI revision 0.1.1\r\nBuild: " + BuildIdentity.Revision + "\r\nLoaded DLL: " + BuildIdentity.Assembly.Location + "\r\nWorker folder: " + WorkerDirectory() + Environment.NewLine +
                     "SnapMagic: persistent browser profile; Remember password uses the browser password manager. Forget sign-in clears the profile." + Environment.NewLine +

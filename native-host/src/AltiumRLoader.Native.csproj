@@ -19,5 +19,17 @@
       <HintPath>$(AltiumSystem)\Altium.Dxp.Interfaces.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- These assemblies also declare DXP.GlobalVars and DXP.Utils.
+         Keep the existing host ABI distinct; use explicit SDK aliases. -->
+    <Reference Include="Altium.SDK">
+      <HintPath>$(AltiumSystem)\Altium.SDK.dll</HintPath>
+      <Aliases>AltiumSdk</Aliases>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Altium.SDK.Interfaces">
+      <HintPath>$(AltiumSystem)\Altium.SDK.Interfaces.dll</HintPath>
+      <Aliases>AltiumSdk</Aliases>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 </Project>
