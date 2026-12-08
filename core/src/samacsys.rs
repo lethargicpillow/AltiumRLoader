@@ -210,6 +210,25 @@ fn flag(value: &Value) -> Result<bool, Error> {
     }
 }
 
+// Live responses use explicit PartID; older responses used pid-prefixed keys.
+fn search_part_id(key: &str, part: &serde_json::Map<String, Value>) -> Result<String, Error> {
+    let legacy = key.strip_prefix("pid").filter(|id| validate_id(id).is_ok());
+    match part.get("PartID") {
+        Some(value) => {
+            let number = match value {
+                Value::Number(n) => n.as_u64(),
+                Value::String(s) if validate_id(s).is_ok() => s.parse::<u64>().ok(),
+                _ => None,
+            }.filter(|n| *n > 0).ok_or(Error::Format)?;
+            if let Some(old) = legacy {
+                if old.parse::<u64>().ok() != Some(number) { return Err(Error::Format); }
+            }
+            Ok(number.to_string())
+        }
+        None => Ok(legacy.ok_or(Error::Format)?.to_owned()),
+    }
+}
+
 pub fn parse_search(body: &[u8], keywords: &str, exact: bool) -> Result<Vec<Part>, Error> {
     if body.starts_with(b"Error:") { return Err(Error::Provider); }
     let data: Value = serde_json::from_slice(body).map_err(|_| Error::Format)?;
@@ -223,9 +242,8 @@ pub fn parse_search(body: &[u8], keywords: &str, exact: bool) -> Result<Vec<Part
     };
     let mut out = Vec::new();
     for (key, value) in parts {
-        let id = key.strip_prefix("pid").ok_or(Error::Format)?;
-        validate_id(id).map_err(|_| Error::Format)?;
         let p = value.as_object().ok_or(Error::Format)?;
+        let id = search_part_id(key, p)?;
         let mpn = text(p.get("PartNumber"))?;
         if mpn.is_empty() { return Err(Error::Format); }
         let ecad = match p.get("Symbol") {
@@ -236,7 +254,7 @@ pub fn parse_search(body: &[u8], keywords: &str, exact: bool) -> Result<Vec<Part
         let model_3d = flag(p.get("Have3D").ok_or(Error::Format)?)?;
         if exact && mpn != keywords { continue; }
         out.push(Part {
-            id: id.to_owned(), manufacturer: text(p.get("Manufacturer"))?,
+            id, manufacturer: text(p.get("Manufacturer"))?,
             description: text(p.get("Description"))?, mpn, ecad, model_3d,
         });
     }
@@ -399,6 +417,43 @@ mod tests {
         assert!(parse_search(br#"{"PartCount":0}"#, "", false).unwrap().is_empty());
         assert!(parse_search(b"<html>", "", false).is_err());
         assert!(parse_search(br#"{"PartCount":1,"Parts":{"pid/1":{}}}"#, "", false).is_err());
+    }
+    #[test]
+    fn search_current_live_shape_seven_rows() {
+        let mut parts = serde_json::Map::new();
+        for n in 1..=7 {
+            let ecad = n <= 5;
+            let model_3d = n <= 4;
+            parts.insert(format!("opaque-{n}"), serde_json::json!({
+                "PartID": n + 100, "PartNumber": "NE555DR",
+                "Manufacturer": "Example", "Description": "Synthetic",
+                "Symbol": if ecad { Some("symbol") } else { None },
+                "Have3D": if model_3d { 1 } else { 0 },
+                "Footprint": if ecad { Some("footprint") } else { None },
+                "Image3D": if model_3d { Some("image") } else { None },
+            }));
+        }
+        let body = serde_json::to_vec(&serde_json::json!({"PartCount":7,"Parts":parts})).unwrap();
+        let rows = parse_search(&body,"NE555DR",true).unwrap();
+        assert_eq!(rows.iter().map(|p|p.id.as_str()).collect::<Vec<_>>(),["101","102","103","104","105","106","107"]);
+        assert_eq!(rows.iter().filter(|p|p.ecad && p.model_3d).count(),4);
+        assert_eq!(rows.iter().filter(|p|p.ecad && !p.model_3d).count(),1);
+        assert_eq!(rows.iter().filter(|p|!p.ecad && !p.model_3d).count(),2);
+    }
+    #[test]
+    fn current_and_legacy_id_validation() {
+        use serde_json::json;
+        let id = |key: &str, v: Value| search_part_id(key,v.as_object().unwrap());
+        assert_eq!(id("opaque",json!({"PartID":123})),Ok("123".to_owned()));
+        assert_eq!(id("opaque",json!({"PartID":"123"})),Ok("123".to_owned()));
+        assert_eq!(id("pid123",json!({})),Ok("123".to_owned()));
+        assert_eq!(id("pid123",json!({"PartID":123})),Ok("123".to_owned()));
+        assert_eq!(id("pid123",json!({"PartID":124})),Err(Error::Format));
+        assert_eq!(id("opaque",json!({})),Err(Error::Format));
+        for v in [json!(null),json!(false),json!(-1),json!(0),json!(1.5),json!("123/456"),json!("18446744073709551616")] {
+            assert_eq!(id("opaque",json!({"PartID":v})),Err(Error::Format));
+            assert_eq!(id("pid123",json!({"PartID":v})),Err(Error::Format));
+        }
     }
     #[test]
     fn search_diagnostic_redacts_remote_values() {
