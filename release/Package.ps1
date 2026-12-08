@@ -9,7 +9,7 @@ $build=Join-Path $repo 'native-host\build'
 $identity=Get-Content -LiteralPath (Join-Path $build 'build-identity.json') -Raw | ConvertFrom-Json
 if($identity.revision -ne $head -or (Get-FileHash -LiteralPath (Join-Path $build 'host\AltiumRLoader.Native.dll')).Hash -ne $identity.sha256){throw 'Build does not match HEAD.'}
 if(!$Iscc){
-    foreach($base in @(${env:ProgramFiles(x86)},$env:ProgramFiles)){
+    foreach($base in @(${env:ProgramFiles(x86)},$env:ProgramFiles,(Join-Path $env:LOCALAPPDATA 'Programs'))){
         if(!$base){continue}
         $candidate=Join-Path $base 'Inno Setup 6\ISCC.exe'
         if(Test-Path -LiteralPath $candidate -PathType Leaf){$Iscc=$candidate;break}
@@ -78,7 +78,46 @@ foreach($entry in $assets.libraries.PSObject.Properties){
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {@{path=$_.FullName.Substring($payload.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
 [IO.File]::WriteAllText((Join-Path $payload 'payload-manifest.json'),(ConvertTo-Json -InputObject $entries -Depth 3))
 $bundle=Join-Path $root 'AltiumRLoader-1.0.0-bundle.zip'
-Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $bundle -CompressionLevel Optimal
+# ZIP timestamps use the DOS date range (1980..2107). Some restored
+# compiler/runtime files carry earlier dates. Write entries explicitly,
+# using a fixed valid timestamp and including hidden files as well.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$stream=[IO.File]::Open($bundle,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+try {
+    $zip=New-Object System.IO.Compression.ZipArchive($stream,[IO.Compression.ZipArchiveMode]::Create,$true)
+    try {
+        $stamp=[DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+        foreach($file in Get-ChildItem -LiteralPath $payload -Recurse -File -Force | Sort-Object FullName){
+            if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw "Reparse point refused: $($file.FullName)"}
+            $name=$file.FullName.Substring($payload.Length+1).Replace('\','/')
+            $entry=$zip.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
+            $entry.LastWriteTime=$stamp
+            $inputStream=[IO.File]::OpenRead($file.FullName)
+            try {
+                $outputStream=$entry.Open()
+                try {$inputStream.CopyTo($outputStream)} finally {$outputStream.Dispose()}
+            } finally {$inputStream.Dispose()}
+        }
+    } finally {$zip.Dispose()}
+} finally {$stream.Dispose()}
+# Verify the actual archive entries, not only the staging files.
+$check=[IO.Compression.ZipFile]::OpenRead($bundle)
+try {
+    $expected=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force)
+    if($check.Entries.Count -ne $expected.Count){throw 'ZIP entry count mismatch.'}
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        foreach($file in $expected){
+            $name=$file.FullName.Substring($payload.Length+1).Replace('\','/')
+            $entry=$check.GetEntry($name)
+            if($null -eq $entry -or $entry.Length -ne $file.Length){throw "ZIP entry missing or truncated: $name"}
+            $inputStream=$entry.Open()
+            try {$hash=[BitConverter]::ToString($sha.ComputeHash($inputStream)).Replace('-','')} finally {$inputStream.Dispose()}
+            if($hash -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash){throw "ZIP entry hash mismatch: $name"}
+        }
+    } finally {$sha.Dispose()}
+} finally {$check.Dispose()}
 & $Iscc ('/O'+$root) (Join-Path $stage 'Setup.iss')
 if($LASTEXITCODE -ne 0){throw 'Inno Setup compilation failed.'}
 $setup=Join-Path $root 'AltiumRLoader-1.0.0-Setup.exe'
