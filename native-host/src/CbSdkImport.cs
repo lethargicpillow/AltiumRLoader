@@ -75,12 +75,25 @@ namespace AltiumRLoaderHost
         private static int PcbX(int origin, double v) => checked(origin + Mm(v));
         private static T Need<T>(T value, string what) where T:class =>
             value ?? throw new InvalidOperationException("SDK did not return " + what + ".");
-        private static int Layer(string layer) => (int)(layer switch {
-            "courtyard"=>Pcb.TLayerConstant.eMechanical15,
-            "assembly"=>Pcb.TLayerConstant.eMechanical13,
-            "silkscreen"=>Pcb.TLayerConstant.eTopOverlay,
+        // The SDK's TLayerConstant is not the serialized TV6 layer enum.
+        // Using its integer values shifted TopLayer to MidLayer1, etc.
+        private static Pcb.TV6_Layer Layer(string layer) => layer switch {
+            "courtyard"=>Pcb.TV6_Layer.eV6_Mechanical15,
+            "assembly"=>Pcb.TV6_Layer.eV6_Mechanical13,
+            "silkscreen"=>Pcb.TV6_Layer.eV6_TopOverlay,
             _=>throw new InvalidDataException("Unsupported PCB layer.")
-        });
+        };
+        private static Pcb.TV6_Layer PadLayer(JsonElement p) => Text(p,"mount") switch {
+            "smd"=>Pcb.TV6_Layer.eV6_TopLayer,
+            "through_hole"=>Pcb.TV6_Layer.eV6_MultiLayer,
+            _=>throw new InvalidDataException("Unsupported pad mount.")
+        };
+        private static void SetLayer(Pcb.IPCB_Primitive primitive,Pcb.TV6_Layer layer)
+        {
+            Pcb.IPCB_PrimitiveHelper.SetState_Layer(primitive,layer);
+            if(Pcb.IPCB_PrimitiveHelper.GetState_Layer(primitive)!=layer)
+                throw new InvalidOperationException("SDK did not assign requested PCB layer: "+layer);
+        }
         private static Pcb.IPCB_Primitive NewPcb(Pcb.IPCB_ServerInterface server,Pcb.TObjectId id) =>
             Need(Pcb.IPCB_ServerInterfaceHelper.PCBObjectFactory(server,id,Pcb.TDimensionKind.eNoDimension,Pcb.TObjectCreationMode.eCreate_Default),"PCB primitive "+id);
         private static Sch.ISch_BasicContainer NewSch(Sch.ISch_ServerInterface server,Sch.TObjectId id) =>
@@ -258,7 +271,7 @@ namespace AltiumRLoaderHost
                     pad.SetState_HoleSize(Mm(Number(p,"hole_mm",2000)));
                     pad.SetState_Plated(p.GetProperty("plated").GetBoolean());
                     pad.SetState_Rotation(Number(p,"rotation_deg",360000));
-                    pad.SetState_Layer((int)(through?Pcb.TLayerConstant.eMultiLayer:Pcb.TLayerConstant.eTopLayer));
+                    SetLayer(primitive,PadLayer(p));
                     pad.SetState_TopShape((int)shape);
                     pad.SetState_TopXSize(Mm(size[0])); pad.SetState_TopYSize(Mm(size[1]));
                     if(through){
@@ -274,13 +287,13 @@ namespace AltiumRLoaderHost
                 } else if(kind=="line"){
                     var track=Need(primitive as Pcb.IPCB_Track,"track interface");
                     var a=Vector(p,"from_mm",2,2000);var b=Vector(p,"to_mm",2,2000);
-                    track.SetState_Layer(Layer(Text(p,"layer"))); track.SetState_Width(Mm(Number(p,"width_mm",2000,true)));
+                    SetLayer(primitive,Layer(Text(p,"layer"))); track.SetState_Width(Mm(Number(p,"width_mm",2000,true)));
                     track.SetState_X1(PcbX(ox,a[0]));track.SetState_Y1(PcbX(oy,a[1]));
                     track.SetState_X2(PcbX(ox,b[0]));track.SetState_Y2(PcbX(oy,b[1]));
                 }else{
                     var arc=Need(primitive as Pcb.IPCB_Arc,"arc interface");
                     var c=Vector(p,"center_mm",2,2000);
-                    arc.SetState_Layer(Layer(Text(p,"layer")));arc.SetState_CenterX(PcbX(ox,c[0]));arc.SetState_CenterY(PcbX(oy,c[1]));
+                    SetLayer(primitive,Layer(Text(p,"layer")));arc.SetState_CenterX(PcbX(ox,c[0]));arc.SetState_CenterY(PcbX(oy,c[1]));
                     arc.SetState_Radius(Mm(Number(p,"radius_mm",2000,true)));arc.SetState_LineWidth(Mm(Number(p,"width_mm",2000,true)));
                     arc.SetState_StartAngle(kind=="circle"?0:Number(p,"start_deg",360000));
                     arc.SetState_EndAngle(kind=="circle"?360:Number(p,"end_deg",360000));
@@ -418,7 +431,43 @@ namespace AltiumRLoaderHost
                 if(Pcb.IPCB_GroupHelper.GetPrimitiveAt(component,count+1,id)!=null)
                     throw new InvalidDataException(stage+": extra "+id+" after "+count);
             }
-            Trace.Write("PCB count check "+stage+": pads="+pads+" tracks="+tracks+" arcs="+arcs+" bodies="+(step?1:0));
+            VerifyPcbLayers(component,fp,stage);
+            Trace.Write("PCB count and layer check "+stage+": pads="+pads+" tracks="+tracks+" arcs="+arcs+" bodies="+(step?1:0));
+        }
+
+        // Compare multisets rather than assuming enumeration order survives
+        // serialization. Duplicate pad names remain supported.
+        private static void VerifyPcbLayers(Pcb.IPCB_LibComponent component,JsonElement fp,string stage)
+        {
+            var expected=new Dictionary<(Pcb.TObjectId Id,Pcb.TV6_Layer Layer,string PadName),int>();
+            var actual=new Dictionary<(Pcb.TObjectId Id,Pcb.TV6_Layer Layer,string PadName),int>();
+            void Count(Dictionary<(Pcb.TObjectId,Pcb.TV6_Layer,string),int> counts,(Pcb.TObjectId,Pcb.TV6_Layer,string) key)
+            {
+                counts.TryGetValue(key,out int n); counts[key]=n+1;
+            }
+            foreach(var p in fp.GetProperty("primitives").EnumerateArray()){
+                string kind=Text(p,"kind");
+                switch(kind){
+                    case "pad": Count(expected,(Pcb.TObjectId.ePadObject,PadLayer(p),Text(p,"name",true)));break;
+                    case "line": Count(expected,(Pcb.TObjectId.eTrackObject,Layer(Text(p,"layer")),""));break;
+                    case "arc": case "circle": Count(expected,(Pcb.TObjectId.eArcObject,Layer(Text(p,"layer")),""));break;
+                    default:throw new InvalidDataException("Unsupported PCB primitive.");
+                }
+            }
+            foreach(var id in new[]{Pcb.TObjectId.ePadObject,Pcb.TObjectId.eTrackObject,Pcb.TObjectId.eArcObject}){
+                for(int i=1;i<=100001;i++){
+                    var primitive=Pcb.IPCB_GroupHelper.GetPrimitiveAt(component,i,id);
+                    if(primitive==null)break;
+                    if(i>100000)throw new InvalidDataException("PCB enumeration exceeds limit.");
+                    string name=id==Pcb.TObjectId.ePadObject?Need(primitive as Pcb.IPCB_Pad,"pad during layer verification").GetState_Name():"";
+                    Count(actual,(id,Pcb.IPCB_PrimitiveHelper.GetState_Layer(primitive),name));
+                }
+            }
+            foreach(var kv in expected){
+                actual.TryGetValue(kv.Key,out int n);
+                if(n!=kv.Value)throw new InvalidDataException(stage+": layer mismatch "+kv.Key+"; expected "+kv.Value+", got "+n);
+            }
+            if(expected.Count!=actual.Count)throw new InvalidDataException(stage+": unexpected PCB layers.");
         }
 
         private static void VerifySaved(Pcb.IPCB_ServerInterface pcb,Sch.ISch_ServerInterface sch,string pcbPath,string schPath,
