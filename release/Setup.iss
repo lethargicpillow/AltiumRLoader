@@ -23,6 +23,27 @@ var
   TargetPage: TInputDirWizardPage;
   ExistingTarget: String;
 
+function ReadTarget(var Target: String): Boolean;
+var
+  Lines: TArrayOfString;
+begin
+  Result := False;
+  Target := '';
+  if not LoadStringsFromFile(ExpandConstant('{app}\altium-target.txt'), Lines) then Exit;
+  if GetArrayLength(Lines) <> 1 then Exit;
+  Target := Lines[0];
+  Result := (Target <> '') and (Pos('"', Target) = 0);
+end;
+
+function WriteTarget(const Target: String): Boolean;
+var
+  Lines: TArrayOfString;
+begin
+  SetArrayLength(Lines, 1);
+  Lines[0] := Target;
+  Result := SaveStringsToUTF8File(ExpandConstant('{app}\altium-target.txt'), Lines, False);
+end;
+
 procedure InitializeWizard;
 begin
   TargetPage := CreateInputDirPage(wpSelectDir, 'Altium Designer installation',
@@ -31,8 +52,11 @@ begin
   TargetPage.Add('Altium Designer folder:');
   TargetPage.Values[0] := ExpandConstant('{autopf}\Altium\AD24');
   ExistingTarget := '';
-  if LoadStringFromFile(ExpandConstant('{app}\altium-target.txt'), ExistingTarget) then
+  if FileExists(ExpandConstant('{app}\altium-target.txt')) then begin
+    if not ReadTarget(ExistingTarget) then
+      RaiseException('Existing Altium installation location is invalid.');
     TargetPage.Values[0] := ExistingTarget;
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -67,7 +91,7 @@ begin
   if CurStep = ssPostInstall then begin
     if not RunDeploy('Install', TargetPage.Values[0]) then
       RaiseException('AltiumRLoader installation failed. Check the PowerShell error and close Altium before retrying.');
-    if not SaveStringToFile(ExpandConstant('{app}\altium-target.txt'), TargetPage.Values[0], False) then
+    if not WriteTarget(TargetPage.Values[0]) then
       RaiseException('Could not save Altium installation location.');
   end;
 end;
@@ -87,7 +111,7 @@ var
   Target: String;
 begin
   Result := False;
-  if not LoadStringFromFile(ExpandConstant('{app}\altium-target.txt'), Target) then begin
+  if not ReadTarget(Target) then begin
     MsgBox('Altium installation location is missing. No files removed.', mbError, MB_OK);
     Exit;
   end;
