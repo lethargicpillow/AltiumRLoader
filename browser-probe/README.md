@@ -12,3 +12,5 @@ Sign in in the site's UI, return to the selected part using the button, select A
 Use the previously verified Molex case as a control; repeat with NE555DR by Texas Instruments to evaluate the failing HTTP-only case. This is a compatibility gate, not the final UX. Do not copy the WebView2 dependencies into Altium's System directory. Next stage: connect browser helper to the native panel, validate package structure and import.
 
 Forget sign-in also disables password autosave. Re-enable Remember password and accept the native save-password prompt to retain login fields if the provider expires its session. Profile location is unchanged across upgrades.
+
+A successful capture now closes the helper automatically after flushing its JSON result. Failed downloads remain in the browser for retry; Reload reports navigation failure. The persistent profile and save-password setting are unchanged.

@@ -19,7 +19,7 @@ fn valid_png(b: &[u8]) -> bool {
         || &b[8..16]!=b"\x00\x00\x00\x0dIHDR" { return false; }
     let w=u32::from_be_bytes(b[16..20].try_into().unwrap());
     let h=u32::from_be_bytes(b[20..24].try_into().unwrap());
-    (1..=2048).contains(&w) && (1..=2048).contains(&h)
+    (1..=4096).contains(&w) && (1..=4096).contains(&h) && u64::from(w)*u64::from(h)<=16_777_216
 }
 fn snap_url(mpn:&str,mfr:&str,kind:&str)->Option<Url> {
     for s in [mpn,mfr] {
@@ -84,7 +84,11 @@ mod tests {
     #[test] fn png_dimensions() {
         let mut b=b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x64\x00\x00\x00\x64\x08\x02\x00\x00\x00\x00\x00\x00\x00".to_vec();
         assert!(valid_png(&b));
-        b[16]=1; assert!(!valid_png(&b));
+        b[16..20].copy_from_slice(&2160u32.to_be_bytes());
+        b[20..24].copy_from_slice(&1572u32.to_be_bytes());
+        assert!(valid_png(&b)); // dimensions observed in real Molex HAR previews
+        b[16..20].copy_from_slice(&4097u32.to_be_bytes());
+        assert!(!valid_png(&b));
         assert!(!valid_png(b"<html>"));
     }
 }

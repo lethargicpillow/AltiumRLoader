@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -37,12 +38,14 @@ internal sealed class BrowserForm : Form
 {
     private const long Limit = 64L * 1024 * 1024;
     private readonly WebView2 web = new() { Dock = DockStyle.Fill };
-    private readonly Label status = new() { Dock = DockStyle.Bottom, Height = 48, AutoEllipsis = true };
+    private readonly Label status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8,0,8,0) };
     private readonly Button partButton = new() { Text = "Selected component", AutoSize = true, Enabled = false };
     private readonly Button loginButton = new() { Text = "Sign in", AutoSize = true, Enabled = false };
     private readonly Button clearButton = new() { Text = "Forget sign-in", AutoSize = true, Enabled = false };
     private readonly CheckBox remember = new() { Text = "Remember password", AutoSize = true, Enabled = false };
+    private readonly Button reloadButton = new() { Text = "Reload", AutoSize = true, Enabled = false };
     private bool clearing;
+    private bool closing;
     private string RememberFile => Path.Combine(root,"remember-password.txt");
     private readonly Uri part;
     private readonly string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AltiumRLoader", "browser-probe");
@@ -55,11 +58,39 @@ internal sealed class BrowserForm : Form
     {
         this.part = part;
         this.runId = runId;
-        Text = "AltiumRLoader - SnapMagic browser probe";
+        Text = "AltiumRLoader - SnapMagic";
+        AutoScaleMode = AutoScaleMode.Font;
+        Font = SystemFonts.MessageBoxFont;
         Width = 1200; Height = 850;
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42 };
-        bar.Controls.AddRange(new Control[] { loginButton, partButton, clearButton, remember });
-        Controls.Add(web); Controls.Add(status); Controls.Add(bar);
+        MinimumSize = new Size(480,360);
+        BackColor = Color.FromArgb(52,52,52);
+        ForeColor = Color.Gainsboro;
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
+        Controls.Add(layout);
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6), Margin = Padding.Empty };
+        foreach (var button in new[]{loginButton,partButton,reloadButton,clearButton})
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.UseVisualStyleBackColor = false;
+            button.BackColor = Color.FromArgb(68,68,68);
+            button.ForeColor = Color.Gainsboro;
+            button.FlatAppearance.BorderColor = Color.FromArgb(95,95,95);
+            button.MinimumSize = new Size(0,30);
+            button.Padding = new Padding(6,0,6,0);
+            button.Margin = new Padding(3);
+        }
+        remember.Margin = new Padding(9,8,3,3);
+        bar.Controls.AddRange(new Control[] { loginButton, partButton, reloadButton, clearButton, remember });
+        layout.Controls.Add(bar,0,0);
+        web.Margin = Padding.Empty;
+        layout.Controls.Add(web,0,1);
+        layout.Controls.Add(status,0,2);
+        status.Text = "Initializing browser...";
+        reloadButton.Click += (_,_) => web.CoreWebView2.Reload();
         loginButton.Click += (_, _) => web.CoreWebView2.Navigate("https://www.snapeda.com/account/login/");
         partButton.Click += (_, _) => web.CoreWebView2.Navigate(part.AbsoluteUri);
         clearButton.Click += async (_, _) => await ForgetSignIn();
@@ -75,6 +106,7 @@ internal sealed class BrowserForm : Form
         Shown += async (_, _) => await Initialize();
         FormClosing += (_, _) =>
         {
+            closing = true;
             if (active?.State == CoreWebView2DownloadState.InProgress)
                 active.Cancel();
         };
@@ -120,10 +152,17 @@ internal sealed class BrowserForm : Form
                 if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) && IsSite(u))
                     core.Navigate(u.AbsoluteUri);
             };
+            core.NavigationCompleted += (_,e) =>
+            {
+                if (clearing || closing || Succeeded || active != null) return;
+                status.Text = e.IsSuccess
+                    ? "Sign in if requested; choose Altium on the selected part."
+                    : "Page load failed: " + e.WebErrorStatus + ". Use Reload or Selected component.";
+            };
             core.DownloadStarting += DownloadStarting;
-            partButton.Enabled = loginButton.Enabled = clearButton.Enabled = true;
+            partButton.Enabled = loginButton.Enabled = reloadButton.Enabled = clearButton.Enabled = true;
+            status.Text = "Loading selected component...";
             core.Navigate(part.AbsoluteUri);
-            status.Text = "Saved browser profile. Sign in if requested; choose Altium on the selected part.";
         }
         catch (Exception ex)
         {
@@ -138,7 +177,7 @@ internal sealed class BrowserForm : Form
         if (MessageBox.Show(this, "Clear the dedicated SnapMagic browser profile, including saved session and site preferences? Downloaded models are kept.",
                 "Forget sign-in", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
         clearing = true;
-        clearButton.Enabled = loginButton.Enabled = partButton.Enabled = remember.Enabled = false;
+        clearButton.Enabled = loginButton.Enabled = partButton.Enabled = reloadButton.Enabled = remember.Enabled = false;
         try
         {
             // Navigate away before clearing to avoid page scripts recreating storage.
@@ -169,7 +208,7 @@ internal sealed class BrowserForm : Form
         finally
         {
             clearing = false;
-            if (!IsDisposed) clearButton.Enabled = loginButton.Enabled = partButton.Enabled = remember.Enabled = true;
+            if (!IsDisposed) clearButton.Enabled = loginButton.Enabled = partButton.Enabled = reloadButton.Enabled = remember.Enabled = true;
         }
     }
 
@@ -227,7 +266,12 @@ internal sealed class BrowserForm : Form
                     File.Move(staging, final, overwrite: false);
                     Console.WriteLine(JsonSerializer.Serialize(new { path = final, bytes, extension = ext, source_filename = sourceFilename, validation = "signature_only" }));
                     Succeeded = true;
-                    status.Text = "Captured: " + final + " (" + bytes + " bytes). Close this window.";
+                    Console.Out.Flush();
+                    status.Text = "Download complete. Returning to Altium...";
+                    // Close on the UI message queue, after the download callback returns.
+                    // The host waits for process exit before parsing the one JSON record.
+                    if (!closing && !IsDisposed && IsHandleCreated)
+                        BeginInvoke(new Action(() => { if (!closing && !IsDisposed) Close(); }));
                 }
                 catch (Exception ex)
                 {

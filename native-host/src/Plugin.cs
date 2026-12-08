@@ -129,6 +129,7 @@ namespace AltiumRLoaderHost
         private CapturedLibrary captured;
         private bool placing;
         private bool populating;
+        private Hit lastSelection;
         private CancellationTokenSource previewPending;
         private readonly PictureBox[] pictures = new PictureBox[3];
         private readonly Label[] previewStates = new Label[3];
@@ -151,7 +152,7 @@ namespace AltiumRLoaderHost
             var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6) };
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
             Controls.Add(shell);
             var pages = new Panel { Dock = DockStyle.Fill };
             shell.Controls.Add(pages,0,0);
@@ -159,7 +160,7 @@ namespace AltiumRLoaderHost
             var settings = new Panel { Dock = DockStyle.Fill, Visible = false, AutoScroll = true };
             var help = new Panel { Dock = DockStyle.Fill, Visible = false };
             pages.Controls.AddRange(new Control[]{components,settings,help});
-            var navigation = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+            var navigation = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
             var pageList = new[]{components,settings,help};
             for (int i=0;i<3;i++)
             {
@@ -175,10 +176,10 @@ namespace AltiumRLoaderHost
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent,45));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent,20));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent,35));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,94));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,144));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
             components.Controls.Add(layout);
@@ -222,6 +223,9 @@ namespace AltiumRLoaderHost
                 previews.Controls.Add(tile,i,0);
             }
             layout.Controls.Add(previews,0,6);
+            void ResizePreviewRow() { layout.RowStyles[6].Height = Math.Max(96,Math.Min(204,(layout.ClientSize.Width-24)/3+38)); }
+            layout.SizeChanged += (_,_) => ResizePreviewRow();
+            ResizePreviewRow();
             var refLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1 };
             refLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             refLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
@@ -241,7 +245,7 @@ namespace AltiumRLoaderHost
                     "SamacSys: existing Windows Credential Manager account." + Environment.NewLine +
                     "EasyEDA: search only in this panel." });
             help.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-                Text = "GETTING STARTED\r\n\r\nSelect sources and search. Select a result to inspect real preview images. Click an image to enlarge.\r\n\r\nSNAPMAGIC\r\nDownload model opens the provider browser. Sign in if requested, choose Altium, close after capture.\r\n\r\nADD TO DESIGN\r\nSave a test SchDoc in a PCB project, verify the exact library reference, and attach/place the captured IntLib. Run ECO to confirm the footprint. ZIP/LIA and other providers are not yet importable here." });
+                Text = "GETTING STARTED\r\n\r\nSelect sources and search. Select a result to inspect real preview images. Click an image to enlarge.\r\n\r\nSNAPMAGIC\r\nDownload model opens the provider browser. Sign in if requested, choose Altium; the browser closes after capture.\r\n\r\nADD TO DESIGN\r\nSave a test SchDoc in a PCB project, verify the exact library reference, and attach/place the captured IntLib. Run ECO to confirm the footprint. ZIP/LIA and other providers are not yet importable here." });
             theme.SelectedIndexChanged += (_,_) => { ApplyTheme(this); SaveTheme(); };
             ApplyTheme(this);
             moreInfo.Click += (_,_) => OpenInformation();
@@ -249,8 +253,12 @@ namespace AltiumRLoaderHost
             query.KeyDown += async (_,e) => { if (e.KeyCode == Keys.Enter && pending == null) { e.SuppressKeyPress = true; await Run(SearchAsync); } };
             fetch.Click += async (_,_) => await Run(FetchAsync);
             cancel.Click += (_,_) => pending?.Cancel();
-            results.SelectionChanged += (_,_) => { if(populating) return; captured = null; reference.Clear(); UpdateSelection(); StartPreviews(); };
-            place.Click += (_,_) => { try { Place(); } catch (Exception ex) { Report(ex.Message); } };
+            results.SelectionChanged += (_,_) =>
+            {
+                if (populating || pending != null) return;
+                SelectionChanged();
+            };
+            place.Click += (_,_) => { try { Place(); } catch (Exception ex) { Trace.Write("Placement failed: "+ex.GetType().Name+"; "+ex.Message); Report(ex.Message); } };
             Disposed += (_,_) => { pending?.Cancel(); previewPending?.Cancel(); foreach(var p in pictures) { if(p!=null) p.Image?.Dispose(); } };
             Trace.Write("ALL-style panel constructed; " + BuildIdentity.Description);
             Report("Ready | " + BuildIdentity.Revision);
@@ -263,6 +271,17 @@ namespace AltiumRLoaderHost
             return Path.Combine(Path.GetDirectoryName(location), "AltiumRLoader.Workers");
         }
         private void Report(string message) { if (!IsDisposed) status.Text = message; }
+        private void SelectionChanged()
+        {
+            var hit = SelectedHit;
+            if (!ReferenceEquals(hit,lastSelection))
+            {
+                lastSelection = hit;
+                if (captured != null && !ReferenceEquals(captured.Hit,hit)) { captured=null; reference.Clear(); }
+                StartPreviews();
+            }
+            UpdateSelection();
+        }
         private void UpdateSelection()
         {
             if (IsDisposed) return;
@@ -278,15 +297,29 @@ namespace AltiumRLoaderHost
             if (pending != null || IsDisposed) return;
             using var cts = new CancellationTokenSource();
             pending = cts;
+            var before = SelectedHit;
             search.Enabled = fetch.Enabled = place.Enabled = results.Enabled = false;
             cancel.Enabled = true;
             try { await operation(cts.Token); }
             catch (OperationCanceledException) { Report("Cancelled or worker timed out."); }
-            catch (Exception ex) { Report(ex.Message); }
+            catch (Exception ex) { Trace.Write("Operation failed: "+ex.GetType().Name+"; "+ex.Message); Report(ex.Message); }
             finally
             {
+                if (!IsDisposed)
+                {
+                    // Ignore transient grid selection notifications during disable/enable.
+                    // Restore the exact captured row if the grid lost selection.
+                    search.Enabled = results.Enabled = true;
+                    if (captured != null && ReferenceEquals(captured.Hit,before) && SelectedHit == null)
+                    {
+                        foreach (DataGridViewRow row in results.Rows)
+                            if (ReferenceEquals(row.Tag,before))
+                            { results.CurrentCell=row.Cells[0]; row.Selected=true; break; }
+                    }
+                    cancel.Enabled = false;
+                }
                 pending = null;
-                if (!IsDisposed) { search.Enabled = results.Enabled = true; cancel.Enabled = false; UpdateSelection(); }
+                if (!IsDisposed) SelectionChanged();
             }
         }
         private static async Task<(int Exit,string Output)> RunWorker(string relative, IEnumerable<string> args, TimeSpan timeout, CancellationToken token)
@@ -331,7 +364,7 @@ namespace AltiumRLoaderHost
             if (easy.Checked) sources.Add("easyeda");
             if (snap.Checked) sources.Add("snapmagic");
             if (sources.Count == 0) throw new InvalidOperationException("Select at least one source.");
-            captured = null; populating=true; try { results.Rows.Clear(); } finally { populating=false; } reference.Clear(); UpdateSelection(); StartPreviews(); Report("Searching...");
+            captured = null; lastSelection = null; populating=true; try { results.Rows.Clear(); } finally { populating=false; } reference.Clear(); UpdateSelection(); StartPreviews(); Report("Searching...");
             var r = await RunWorker("altiumrloader-core.exe",new[]{"catalog-search",string.Join(",",sources),text},TimeSpan.FromSeconds(150),token);
             token.ThrowIfCancellationRequested();
             if (IsDisposed) return;
@@ -358,7 +391,7 @@ namespace AltiumRLoaderHost
             }
             if(results.Rows.Count>0) { results.ClearSelection(); results.CurrentCell=results.Rows[0].Cells[0]; results.Rows[0].Selected=true; }
             } finally { populating=false; }
-            UpdateSelection(); StartPreviews();
+            SelectionChanged();
             Report(string.Join(Environment.NewLine,messages));
         }
         private static string SourceLabel(string value) => value switch { "snap_magic"=>"SnapMagic", "samac_sys"=>"SamacSys", "easy_eda"=>"EasyEDA", _=>value };
@@ -382,7 +415,7 @@ namespace AltiumRLoaderHost
             Color field=dark?Color.FromArgb(38,38,38):light?Color.White:SystemColors.Window;
             Color accent=dark?Color.FromArgb(58,100,143):SystemColors.Highlight;
             control.ForeColor=fg;
-            control.BackColor=control is PictureBox?Color.White:control is TextBox or ComboBox?field:bg;
+            control.BackColor=control is PictureBox p?(p.Image==null?field:Color.White):control is TextBox or ComboBox?field:bg;
             if(control is Button button)
             {
                 button.FlatStyle=FlatStyle.Flat; button.UseVisualStyleBackColor=false;
@@ -428,6 +461,7 @@ namespace AltiumRLoaderHost
             for(int i=0;i<3;i++)
             {
                 var old=pictures[i].Image; pictures[i].Image=null; old?.Dispose();
+                pictures[i].BackColor=theme.SelectedIndex==0?Color.FromArgb(38,38,38):Color.White;
                 previewStates[i].Text=hit==null?"Select component":hit.Source=="easy_eda"?"Not supported":"Loading...";
             }
             if(hit==null || hit.Source=="easy_eda" || IsDisposed) return;
@@ -448,18 +482,12 @@ namespace AltiumRLoaderHost
                     if(encoded.Length==0) { previewStates[i].Text=Str(item,"error"); continue; }
                     try
                     {
-                        if(encoded.Length>2800000) throw new InvalidDataException();
-                        byte[] bytes=Convert.FromBase64String(encoded);
-                        if(bytes.Length<33 || bytes.Length>2*1024*1024 || !bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}) || !bytes.AsSpan(8,8).SequenceEqual(new byte[]{0,0,0,13,73,72,68,82})) throw new InvalidDataException();
-                        uint w=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16,4));
-                        uint height=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20,4));
-                        if(w==0||height==0||w>2048||height>2048) throw new InvalidDataException();
-                        using var stream=new MemoryStream(bytes);
-                        using var image=Image.FromStream(stream,false,true);
-                        pictures[i].Image=new Bitmap(image);
+                        pictures[i].Image=PreviewBitmap.Decode(encoded);
+                        pictures[i].BackColor=Color.White;
+                        Trace.Write("Preview decoded: "+hit.Source+"; "+hit.Id+"; tile="+i+"; "+pictures[i].Image.Width+"x"+pictures[i].Image.Height);
                         previewStates[i].Text="Click to enlarge";
                     }
-                    catch { previewStates[i].Text="Invalid preview"; }
+                    catch (Exception ex) { Trace.Write("Preview decode failed: "+hit.Source+"; "+hit.Id+"; tile="+i+"; "+ex.GetType().Name); previewStates[i].Text="Invalid preview"; }
                 }
             }
             catch(OperationCanceledException) { if(!cts.IsCancellationRequested && !IsDisposed && ReferenceEquals(previewPending,cts)) foreach(var label in previewStates) label.Text="Timed out"; }
@@ -478,11 +506,14 @@ namespace AltiumRLoaderHost
             captured = null; reference.Clear();
             string url = $"https://www.snapeda.com/parts/{Segment(hit.Mpn)}/{Segment(hit.Manufacturer)}/view-part/";
             string captureId = Guid.NewGuid().ToString("N");
-            Report("Sign in and download Altium on the provider site. Close the browser after capture.");
+            Trace.Write("Browser capture started: "+captureId+"; "+hit.Source+"; "+hit.Id);
+            Report("Choose Altium in the browser. The window closes automatically after download.");
             var r = await RunWorker(Path.Combine("browser","BrowserProbe.exe"),new[]{url,captureId},TimeSpan.FromMinutes(15),token);
             token.ThrowIfCancellationRequested();
             if (IsDisposed) return;
+            Trace.Write("Browser capture exited: "+captureId+"; exit="+r.Exit+"; output characters="+r.Output.Length);
             if (r.Exit != 0) throw new InvalidOperationException("Browser closed without a successful capture.");
+            if (SelectedHit != null && !ReferenceEquals(SelectedHit,hit)) throw new InvalidOperationException("Selected component changed during capture.");
             using var json = JsonDocument.Parse(r.Output.Trim());
             var record = json.RootElement;
             string ext = Str(record,"extension").ToLowerInvariant();
@@ -501,8 +532,9 @@ namespace AltiumRLoaderHost
             string hash = Hash(actual);
             captured = new CapturedLibrary(hit,actual,hash,Str(record,"source_filename"));
             reference.Text = hit.Mpn;
-            Report("Captured " + ext + ", " + file.Length + " bytes. " +
-                (ext == ".intlib" ? "Confirm exact LibReference before the placement test." : "Automatic import of this format is not implemented."));
+            Trace.Write("Capture accepted: "+captureId+"; "+ext+"; bytes="+file.Length);
+            Report("Downloaded " + ext + " (" + file.Length + " bytes). " +
+                (ext == ".intlib" ? "Click Add to design." : "Import of this format is not implemented."));
         }
         private static string Hash(string path)
         {
