@@ -187,7 +187,7 @@ namespace AltiumRLoaderHost
             try {
                 BuildPcb(pcb,fp,fpName,pcbPath,useStep?stepPath:null);
                 BuildSch(sch,sym,symbolName,fpName,pcbPath,mapping,schPath);
-                VerifySaved(pcb,sch,pcbPath,schPath,fpName,symbolName,pads,useStep);
+                VerifySaved(pcb,sch,pcbPath,schPath,fpName,symbolName,pads,fp,useStep);
                 string report="Created and reopened "+symbolName+" / "+fpName+
                     "\r\nPCB primitives requested: "+fpItems.GetArrayLength()+
                     "\r\nSymbol primitives requested: "+symItems.GetArrayLength()+
@@ -220,17 +220,24 @@ namespace AltiumRLoaderHost
                     if(!lib.SetBoardToComponentByName(name)) throw new InvalidOperationException("Cannot select new footprint.");
                     var board=Need(Pcb.IPCB_LibraryHelper.GetState_Board(lib),"detached PCB board");
                     int ox=board.GetState_XOrigin(), oy=board.GetState_YOrigin();
-                    foreach(var item in fp.GetProperty("primitives").EnumerateArray()) AddPcb(server,component,item,ox,oy);
-                    if(stepPath!=null) AddStep(server,component,fp.GetProperty("step"),stepPath,ox,oy);
-                    component.SetState_XSizeYSize();
-                    if(!lib.SaveComponentWithLibrary(name,path)) throw new IOException("PCB library save returned false.");
+                    // Current footprint primitives belong on the library board.
+                    // Group.AddPCBObject alone is for a non-current footprint.
+                    var current=Need(Pcb.IPCB_LibraryHelper.GetState_CurrentComponent(lib),"current footprint");
+                    if(current.GetState_Pattern()!=name) throw new InvalidOperationException("Unexpected current footprint.");
+                    foreach(var item in fp.GetProperty("primitives").EnumerateArray()) AddPcb(server,board,item,ox,oy);
+                    if(stepPath!=null) AddStep(server,board,fp.GetProperty("step"),stepPath,ox,oy);
+                    current.SetState_XSizeYSize();
+                    VerifyPcbCounts(current,fp,stepPath!=null,"before save");
+                    // SDK documents SaveToFile as transferring the current
+                    // footprint off its board for the save, then restoring it.
+                    current.SaveToFile(path);
                     RequireFile(path);
                 } finally {
                     if(!registered) { object orphan=component; server.DestroyPCBLibComp(ref orphan); }
                 }
             } finally { object owned=lib; server.DestroyPCBLibrary(ref owned); }
         }
-        private static void AddPcb(Pcb.IPCB_ServerInterface server,Pcb.IPCB_LibComponent component,JsonElement p,int ox,int oy)
+        private static void AddPcb(Pcb.IPCB_ServerInterface server,Pcb.IPCB_Board board,JsonElement p,int ox,int oy)
         {
             string kind=Text(p,"kind");
             var id=kind switch {"pad"=>Pcb.TObjectId.ePadObject,"line"=>Pcb.TObjectId.eTrackObject,
@@ -278,10 +285,10 @@ namespace AltiumRLoaderHost
                     arc.SetState_StartAngle(kind=="circle"?0:Number(p,"start_deg",360000));
                     arc.SetState_EndAngle(kind=="circle"?360:Number(p,"end_deg",360000));
                 }
-                component.AddPCBObject(primitive); added=true;
+                Pcb.IPCB_BoardHelper.AddPCBObject(board,primitive); added=true;
             } finally { if(!added){ object orphan=primitive;server.DestroyPCBObject(ref orphan); } }
         }
-        private static void AddStep(Pcb.IPCB_ServerInterface server,Pcb.IPCB_LibComponent component,JsonElement step,string file,int ox,int oy)
+        private static void AddStep(Pcb.IPCB_ServerInterface server,Pcb.IPCB_Board board,JsonElement step,string file,int ox,int oy)
         {
             var primitive=NewPcb(server,Pcb.TObjectId.eComponentBodyObject);
             bool added=false;
@@ -294,7 +301,7 @@ namespace AltiumRLoaderHost
                 model.SetState(r[0],r[1],r[2],Mm(t[2]));
                 body.SetModel(model);
                 body.MoveToXY(PcbX(ox,t[0]),PcbX(oy,t[1]));
-                component.AddPCBObject(body);added=true;
+                Pcb.IPCB_BoardHelper.AddPCBObject(board,body);added=true;
                 var stored=Need(Pcb.IPCB_ComponentBodyHelper.GetModel(body),"assigned STEP model");
                 if(!stored.GetEmbed() || stored.IsEmpty()) throw new InvalidOperationException("STEP was not embedded.");
             } finally { if(!added){object orphan=primitive;server.DestroyPCBObject(ref orphan);} }
@@ -390,22 +397,47 @@ namespace AltiumRLoaderHost
             if(!header.SequenceEqual(new byte[]{0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1}))
                 throw new InvalidDataException("Library is not a compound file: "+Path.GetFileName(path));
         }
+        private static void VerifyPcbCounts(Pcb.IPCB_LibComponent component,JsonElement fp,bool step,string stage)
+        {
+            int pads=0,tracks=0,arcs=0;
+            foreach(var p in fp.GetProperty("primitives").EnumerateArray()){
+                switch(Text(p,"kind")){
+                    case "pad": pads++; break;
+                    case "line": tracks++; break;
+                    case "arc": case "circle": arcs++; break;
+                }
+            }
+            // GetPrimitiveAt uses one-based positions. Out-of-range returns null.
+            foreach(var (id,count) in new[]{
+                (Pcb.TObjectId.ePadObject,pads),(Pcb.TObjectId.eTrackObject,tracks),
+                (Pcb.TObjectId.eArcObject,arcs),(Pcb.TObjectId.eComponentBodyObject,step?1:0)})
+            {
+                for(int i=1;i<=count;i++)
+                    if(Pcb.IPCB_GroupHelper.GetPrimitiveAt(component,i,id)==null)
+                        throw new InvalidDataException(stage+": missing "+id+" at "+i+" of "+count);
+                if(Pcb.IPCB_GroupHelper.GetPrimitiveAt(component,count+1,id)!=null)
+                    throw new InvalidDataException(stage+": extra "+id+" after "+count);
+            }
+            Trace.Write("PCB count check "+stage+": pads="+pads+" tracks="+tracks+" arcs="+arcs+" bodies="+(step?1:0));
+        }
+
         private static void VerifySaved(Pcb.IPCB_ServerInterface pcb,Sch.ISch_ServerInterface sch,string pcbPath,string schPath,
-            string fpName,string symbolName,List<string> pads,bool step)
+            string fpName,string symbolName,List<string> pads,JsonElement sourceFootprint,bool step)
         {
             var plib=Need(Pcb.IPCB_ServerInterfaceHelper.LoadPCBLibraryFromFile(pcb,pcbPath),"reopened PCB library");
             if(plib.HasServerDocument()) throw new InvalidOperationException("Readback opened an editor document instead of a detached library.");
             try{
                 var fp=Need(Pcb.IPCB_LibraryHelper.GetComponentByName(plib,fpName),"saved footprint");
+                VerifyPcbCounts(fp,sourceFootprint,step,"after reopen");
                 var actual=new List<string>();
-                for(int i=0;i<pads.Count;i++){
+                for(int i=1;i<=pads.Count;i++){
                     var p=Need(Pcb.IPCB_GroupHelper.GetPrimitiveAt(fp,i,Pcb.TObjectId.ePadObject) as Pcb.IPCB_Pad,"saved pad");
                     actual.Add(p.GetState_Name());
                 }
                 pads.Sort(StringComparer.Ordinal);actual.Sort(StringComparer.Ordinal);
                 if(!System.Linq.Enumerable.SequenceEqual(pads,actual))throw new InvalidDataException("Saved pad names differ from CB.");
                 if(step){
-                    var body=Need(Pcb.IPCB_GroupHelper.GetPrimitiveAt(fp,0,Pcb.TObjectId.eComponentBodyObject) as Pcb.IPCB_ComponentBody,"saved 3D body");
+                    var body=Need(Pcb.IPCB_GroupHelper.GetPrimitiveAt(fp,1,Pcb.TObjectId.eComponentBodyObject) as Pcb.IPCB_ComponentBody,"saved 3D body");
                     var model=Need(Pcb.IPCB_ComponentBodyHelper.GetModel(body),"saved STEP model");
                     if(!model.GetEmbed()||model.IsEmpty())throw new InvalidDataException("Saved STEP not embedded or empty.");
                 }
