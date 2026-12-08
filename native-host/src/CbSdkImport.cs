@@ -2,6 +2,7 @@ extern alias AltiumSdk;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -204,8 +205,8 @@ namespace AltiumRLoaderHost
                 string report="Created and reopened "+symbolName+" / "+fpName+
                     "\r\nPCB primitives requested: "+fpItems.GetArrayLength()+
                     "\r\nSymbol primitives requested: "+symItems.GetArrayLength()+
-                    "\r\nPad names verified: "+pads.Count+
-                    "\r\nSTEP: "+(useStep?"embedded, read back":declared?"declared, file absent (2D only)":"not declared")+
+                    "\r\nPad names, coordinates and layers verified: "+pads.Count+
+                    "\r\nSTEP: "+(useStep?"embedded, pose verified after reopen":declared?"declared, file absent (2D only)":"not declared")+
                     "\r\n\r\n"+dir;
                 File.WriteAllText(Path.Combine(dir,"complete.txt"),report);
                 Trace.Write("CB SDK test completed: "+dir);
@@ -313,10 +314,15 @@ namespace AltiumRLoaderHost
                 model.SetEmbed(true);
                 model.SetState(r[0],r[1],r[2],Mm(t[2]));
                 body.SetModel(model);
-                body.MoveToXY(PcbX(ox,t[0]),PcbX(oy,t[1]));
+                // MoveToXY aligns a body's bounding rectangle, not its STEP
+                // origin. TPS92001DGKR exposed a half-width/height shift.
+                // Translate from the actual model origin to the CB target.
+                var initial=Need(Pcb.IPCB_ComponentBodyHelper.GetModel(body),"initial STEP model");
+                var origin=Need(initial.Internal_GetOrigin(),"initial STEP origin");
+                body.MoveByXY(checked(PcbX(ox,t[0])-origin.GetX()),checked(PcbX(oy,t[1])-origin.GetY()));
                 Pcb.IPCB_BoardHelper.AddPCBObject(board,body);added=true;
                 var stored=Need(Pcb.IPCB_ComponentBodyHelper.GetModel(body),"assigned STEP model");
-                if(!stored.GetEmbed() || stored.IsEmpty()) throw new InvalidOperationException("STEP was not embedded.");
+                VerifyStepPose(stored,step,ox,oy,"before save");
             } finally { if(!added){object orphan=primitive;server.DestroyPCBObject(ref orphan);} }
         }
 
@@ -470,6 +476,46 @@ namespace AltiumRLoaderHost
             if(expected.Count!=actual.Count)throw new InvalidDataException(stage+": unexpected PCB layers.");
         }
 
+        private static void VerifyStepPose(Pcb.IPCB_Model model,JsonElement source,long ox,long oy,string stage)
+        {
+            if(!model.GetEmbed()||model.IsEmpty())throw new InvalidDataException(stage+": STEP not embedded or empty.");
+            var t=Vector(source,"translation_mm",3,2000);
+            var r=Vector(source,"rotation_deg",3,360000);
+            var origin=Need(model.Internal_GetOrigin(),"STEP origin");
+            long x=(long)origin.GetX()-ox,y=(long)origin.GetY()-oy;
+            double rx=0,ry=0,rz=0;int dz=0;
+            model.GetState(ref rx,ref ry,ref rz,ref dz);
+            bool AngleMatches(double actual,double expected)=>double.IsFinite(actual)&&Math.Abs(Math.IEEERemainder(actual-expected,360.0))<=0.0011;
+            if(Math.Abs(x-Mm(t[0]))>1||Math.Abs(y-Mm(t[1]))>1||Math.Abs((long)dz-Mm(t[2]))>1||
+                !AngleMatches(rx,r[0])||!AngleMatches(ry,r[1])||!AngleMatches(rz,r[2]))
+                throw new InvalidDataException(stage+": STEP pose mismatch; actual XY="+x+","+y+" DZ="+dz+" rotations="+rx+","+ry+","+rz);
+            Trace.Write("STEP pose verified "+stage+": XY="+x+","+y+" DZ="+dz+" rotations="+rx+","+ry+","+rz);
+        }
+
+        // Derive the reopened coordinate origin from actual pads rather than
+        // assuming the detached library has retained its editor origin.
+        private static (long X,long Y) VerifyPadLocations(Pcb.IPCB_LibComponent component,JsonElement fp)
+        {
+            var expected=new List<(string Name,int X,int Y)>();
+            foreach(var p in fp.GetProperty("primitives").EnumerateArray()){
+                if(Text(p,"kind")!="pad")continue;
+                var xy=Vector(p,"at_mm",2,2000);
+                expected.Add((Text(p,"name",true),Mm(xy[0]),Mm(xy[1])));
+            }
+            var actual=new List<(string Name,int X,int Y)>();
+            for(int i=1;i<=expected.Count;i++){
+                var p=Need(Pcb.IPCB_GroupHelper.GetPrimitiveAt(component,i,Pcb.TObjectId.ePadObject) as Pcb.IPCB_Pad,"pad during coordinate verification");
+                actual.Add((p.GetState_Name(),p.GetState_XLocation(),p.GetState_YLocation()));
+            }
+            var e=expected.OrderBy(p=>p.Name,StringComparer.Ordinal).ThenBy(p=>p.X).ThenBy(p=>p.Y).ToArray();
+            var a=actual.OrderBy(p=>p.Name,StringComparer.Ordinal).ThenBy(p=>p.X).ThenBy(p=>p.Y).ToArray();
+            long ox=(long)a[0].X-e[0].X,oy=(long)a[0].Y-e[0].Y;
+            for(int i=0;i<e.Length;i++)
+                if(a[i].Name!=e[i].Name||Math.Abs((long)a[i].X-ox-e[i].X)>1||Math.Abs((long)a[i].Y-oy-e[i].Y)>1)
+                    throw new InvalidDataException("Saved pad coordinate mismatch: "+e[i].Name);
+            return (ox,oy);
+        }
+
         private static void VerifySaved(Pcb.IPCB_ServerInterface pcb,Sch.ISch_ServerInterface sch,string pcbPath,string schPath,
             string fpName,string symbolName,List<string> pads,JsonElement sourceFootprint,bool step)
         {
@@ -478,6 +524,7 @@ namespace AltiumRLoaderHost
             try{
                 var fp=Need(Pcb.IPCB_LibraryHelper.GetComponentByName(plib,fpName),"saved footprint");
                 VerifyPcbCounts(fp,sourceFootprint,step,"after reopen");
+                var origin=VerifyPadLocations(fp,sourceFootprint);
                 var actual=new List<string>();
                 for(int i=1;i<=pads.Count;i++){
                     var p=Need(Pcb.IPCB_GroupHelper.GetPrimitiveAt(fp,i,Pcb.TObjectId.ePadObject) as Pcb.IPCB_Pad,"saved pad");
@@ -488,7 +535,7 @@ namespace AltiumRLoaderHost
                 if(step){
                     var body=Need(Pcb.IPCB_GroupHelper.GetPrimitiveAt(fp,1,Pcb.TObjectId.eComponentBodyObject) as Pcb.IPCB_ComponentBody,"saved 3D body");
                     var model=Need(Pcb.IPCB_ComponentBodyHelper.GetModel(body),"saved STEP model");
-                    if(!model.GetEmbed()||model.IsEmpty())throw new InvalidDataException("Saved STEP not embedded or empty.");
+                    VerifyStepPose(model,sourceFootprint.GetProperty("step"),origin.X,origin.Y,"after reopen");
                 }
             }finally{object owned=plib;pcb.DestroyPCBLibrary(ref owned);}
             var slib=Need(Sch.ISch_ServerInterfaceHelper.CreateSchLibrary(sch),"readback SCH library");

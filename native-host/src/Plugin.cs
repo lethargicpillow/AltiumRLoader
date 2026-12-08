@@ -114,17 +114,20 @@ namespace AltiumRLoaderHost
     public sealed class LoaderForm : ServerPanelForm
     {
         private readonly TextBox query = new TextBox { Dock = DockStyle.Fill };
-        private readonly CheckBox samac = new CheckBox { Text = "SamacSys", AutoSize = true };
-        private readonly CheckBox easy = new CheckBox { Text = "EasyEDA", AutoSize = true, Checked = true };
-        private readonly CheckBox snap = new CheckBox { Text = "SnapMagic", AutoSize = true, Checked = true };
+        private readonly CheckBox samac = new CheckBox { Text = "SamacSys", AutoSize = true, Checked = true };
+        private readonly CheckBox easy = new CheckBox { Text = "EasyEDA", AutoSize = true };
+        private readonly CheckBox snap = new CheckBox { Text = "SnapMagic", AutoSize = true };
         private readonly Button search = new Button { Text = "Search", AutoSize = true };
         private readonly Button fetch = new Button { Text = "Download model", AutoSize = true, Enabled = false };
         private readonly Button place = new Button { Text = "Add to design", AutoSize = true, Enabled = false };
         private readonly Button cancel = new Button { Text = "Cancel", AutoSize = true, Enabled = false };
         private readonly DataGridView results = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BorderStyle = BorderStyle.None, AutoGenerateColumns = false };
-        private readonly TextBox details = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical };
+        private readonly Label details = new Label { Dock=DockStyle.Fill, AutoEllipsis=true, Padding=new Padding(6), TextAlign=ContentAlignment.TopLeft };
         private readonly TextBox reference = new TextBox { Dock = DockStyle.Fill };
-        private readonly TextBox status = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical };
+        private readonly Label status = new Label { Dock=DockStyle.Fill, AutoEllipsis=true, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(4,0,4,0) };
+        private readonly ToolTip tips=new ToolTip();
+        private readonly List<Button> navButtons=new List<Button>();
+        private int currentPage;
         private CancellationTokenSource pending;
         private CapturedLibrary captured;
         private bool placing;
@@ -149,10 +152,10 @@ namespace AltiumRLoaderHost
             Width = 430; Height = 650;
             AutoScaleMode = AutoScaleMode.Font;
             Font = SystemFonts.MessageBoxFont;
-            var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6) };
+            var shell = new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=2, Padding=new Padding(6,6,6,14), Margin=Padding.Empty };
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            shell.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute,Math.Max(76,Font.Height*4+12)));
             Controls.Add(shell);
             var pages = new Panel { Dock = DockStyle.Fill };
             shell.Controls.Add(pages,0,0);
@@ -160,34 +163,38 @@ namespace AltiumRLoaderHost
             var settings = new Panel { Dock = DockStyle.Fill, Visible = false, AutoScroll = true };
             var help = new Panel { Dock = DockStyle.Fill, Visible = false };
             pages.Controls.AddRange(new Control[]{components,settings,help});
-            var navigation = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
+            var navigation = new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=3, RowCount=1, Margin=Padding.Empty };
+            navigation.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             var pageList = new[]{components,settings,help};
             for (int i=0;i<3;i++)
             {
                 int index=i;
                 navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
-                var button = new Button { Text = new[]{"Components","Settings","Help"}[i], Dock = DockStyle.Fill, AutoSize = true, MinimumSize = new Size(0,34) };
-                button.Click += (_,_) => { for(int j=0;j<3;j++) pageList[j].Visible = j==index; pageList[index].BringToFront(); };
+                var button = new Button { Text=new[]{"Components","Settings","Help"}[i], Dock=DockStyle.Fill,
+                    AutoSize=false,MinimumSize=Size.Empty,Margin=new Padding(2),Padding=new Padding(0,2,0,2),
+                    TextImageRelation=TextImageRelation.ImageAboveText,TextAlign=ContentAlignment.MiddleCenter,ImageAlign=ContentAlignment.MiddleCenter };
+                navButtons.Add(button);
+                button.Click += (_,_) => { currentPage=index; for(int j=0;j<3;j++) pageList[j].Visible=j==index; pageList[index].BringToFront(); RefreshNavigation(); };
                 navigation.Controls.Add(button,i,0);
             }
             shell.Controls.Add(navigation,0,1);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9, MinimumSize = new Size(0,465) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, MinimumSize = new Size(0,400), Margin=Padding.Empty };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,94));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Math.Max(84,Font.Height*5)));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,144));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,Math.Max(32,Font.Height*2)));
             components.Controls.Add(layout);
             var searchLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
             searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             query.PlaceholderText = "Part number / keywords";
+            query.BorderStyle=BorderStyle.FixedSingle;
             searchLine.Controls.Add(query,0,0); searchLine.Controls.Add(search,1,0); searchLine.Controls.Add(cancel,2,0);
             layout.Controls.Add(searchLine,0,0);
             var sources = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
@@ -210,7 +217,7 @@ namespace AltiumRLoaderHost
             {
                 int index=i;
                 previews.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
-                var tile = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(3), CellBorderStyle = TableLayoutPanelCellBorderStyle.Single };
+                var tile = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(3), CellBorderStyle = TableLayoutPanelCellBorderStyle.None };
                 tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 tile.RowStyles.Add(new RowStyle(SizeType.Percent,100));
                 tile.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -223,7 +230,7 @@ namespace AltiumRLoaderHost
                 previews.Controls.Add(tile,i,0);
             }
             layout.Controls.Add(previews,0,6);
-            void ResizePreviewRow() { layout.RowStyles[6].Height = Math.Max(96,Math.Min(204,(layout.ClientSize.Width-24)/3+38)); }
+            void ResizePreviewRow() { layout.RowStyles[6].Height=Math.Max(96,Math.Min(224,Math.Min(Math.Max(96,components.ClientSize.Height/3),(layout.ClientSize.Width-24)/3+Font.Height*2+10))); }
             layout.SizeChanged += (_,_) => ResizePreviewRow();
             ResizePreviewRow();
             var refLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1 };
@@ -231,14 +238,26 @@ namespace AltiumRLoaderHost
             refLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             refLine.Controls.Add(new Label { Text = "Library reference", AutoSize = true, Anchor = AnchorStyles.Left },0,0);
             refLine.Controls.Add(reference,1,0);
-            layout.Controls.Add(refLine,0,7);
-            layout.Controls.Add(status,0,8);
+            layout.Controls.Add(status,0,7);
             var settingsLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
             settings.Controls.Add(settingsLayout);
-            settingsLayout.Controls.Add(new Label { Text = "Appearance", AutoSize = true });
+            settingsLayout.Padding=new Padding(8);
+            settingsLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            settingsLayout.Controls.Add(new Label { Text="Appearance",AutoSize=true,Font=new Font(Font,FontStyle.Bold) });
             theme.Items.AddRange(new object[]{"Dark","Light","System"});
-            theme.SelectedIndex = ReadTheme();
-            settingsLayout.Controls.Add(theme);
+            theme.SelectedIndex=ReadTheme();
+            var themeChoices=new FlowLayoutPanel {Dock=DockStyle.Top,AutoSize=true,WrapContents=true};
+            for(int i=0;i<3;i++){
+                int index=i;
+                var option=new RadioButton {Text=new[]{"Dark","Light","System"}[i],AutoSize=true,Checked=theme.SelectedIndex==i};
+                option.CheckedChanged+=(_,_)=>{if(option.Checked)theme.SelectedIndex=index;};
+                themeChoices.Controls.Add(option);
+            }
+            settingsLayout.Controls.Add(themeChoices);
+            settingsLayout.Controls.Add(new Label {Text="Providers",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
+            settingsLayout.Controls.Add(new Label {Text="SamacSys: saved account in Windows Credential Manager.\r\nSnapMagic: saved browser profile.\r\nEasyEDA: catalog search.",AutoSize=true,MaximumSize=new Size(350,0)});
+            settingsLayout.Controls.Add(new Label{Text="Diagnostics / SDK test",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
+            settingsLayout.Controls.Add(refLine);
             var importCbTest = new Button { Text = "Import CB JSON (SDK test)", Dock = DockStyle.Top, AutoSize = true };
             importCbTest.Click += (_,_) =>
             {
@@ -250,15 +269,23 @@ namespace AltiumRLoaderHost
                 finally { placing = false; if (!IsDisposed) importCbTest.Enabled = true; }
             };
             settingsLayout.Controls.Add(importCbTest);
-            settingsLayout.Controls.Add(new TextBox { Dock = DockStyle.Top, Multiline = true, ReadOnly = true, Height = 190, ScrollBars = ScrollBars.Vertical,
-                Text = "UI revision 0.1.1\r\nBuild: " + BuildIdentity.Revision + "\r\nLoaded DLL: " + BuildIdentity.Assembly.Location + "\r\nWorker folder: " + WorkerDirectory() + Environment.NewLine +
-                    "SnapMagic: persistent browser profile; Remember password uses the browser password manager. Forget sign-in clears the profile." + Environment.NewLine +
-                    "SamacSys: existing Windows Credential Manager account." + Environment.NewLine +
-                    "EasyEDA: search only in this panel." });
-            help.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-                Text = "GETTING STARTED\r\n\r\nSelect sources and search. Select a result to inspect real preview images. Click an image to enlarge.\r\n\r\nSNAPMAGIC\r\nDownload model opens the provider browser. Sign in if requested, choose Altium; the browser closes after capture.\r\n\r\nADD TO DESIGN\r\nSave a test SchDoc in a PCB project, verify the exact library reference, and attach/place the captured IntLib. Run ECO to confirm the footprint. ZIP/LIA and other providers are not yet importable here." });
-            theme.SelectedIndexChanged += (_,_) => { ApplyTheme(this); SaveTheme(); };
-            ApplyTheme(this);
+            var helpLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(8)};
+            helpLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            helpLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            helpLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            help.Controls.Add(helpLayout);
+            helpLayout.Controls.Add(new Label{Text="AltiumRLoader",AutoSize=true,Font=new Font(Font,FontStyle.Bold)},0,0);
+            helpLayout.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,
+                Text="COMPONENTS\r\nSelect sources, search and select a result. Click a preview to enlarge.\r\n\r\nSAMACSYS\r\nLive search is available. Native library import is currently verified via Settings / Import CB JSON.\r\n\r\nSNAPMAGIC\r\nDownload Altium IntLib in the provider browser. After capture, use Add to design in a saved PCB project. The exact reference can be adjusted in Settings / Diagnostics.\r\n\r\nEASYEDA\r\nCatalog search only.\r\n\r\nBUILD\r\n"+BuildIdentity.Revision+"\r\n"+BuildIdentity.Assembly.Location+"\r\n"+WorkerDirectory()},0,1);
+            var helpLinks=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true};
+            var docs=new Button{Text="Project README",AutoSize=true};
+            docs.Click+=(_,_)=>OpenExternal("https://github.com/lethargicpillow/AltiumRLoader");
+            var log=new Button{Text="Open log",AutoSize=true};
+            log.Click+=(_,_)=>OpenExternal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AltiumRLoader","host.log"));
+            helpLinks.Controls.AddRange(new Control[]{docs,log});
+            helpLayout.Controls.Add(helpLinks,0,2);
+            theme.SelectedIndexChanged += (_,_) => { ApplyTheme(this); RefreshNavigation(); SaveTheme(); };
+            ApplyTheme(this); RefreshNavigation();
             moreInfo.Click += (_,_) => OpenInformation();
             search.Click += async (_,_) => await Run(SearchAsync);
             query.KeyDown += async (_,e) => { if (e.KeyCode == Keys.Enter && pending == null) { e.SuppressKeyPress = true; await Run(SearchAsync); } };
@@ -270,9 +297,9 @@ namespace AltiumRLoaderHost
                 SelectionChanged();
             };
             place.Click += (_,_) => { try { Place(); } catch (Exception ex) { Trace.Write("Placement failed: "+ex.GetType().Name+"; "+ex.Message); Report(ex.Message); } };
-            Disposed += (_,_) => { pending?.Cancel(); previewPending?.Cancel(); foreach(var p in pictures) { if(p!=null) p.Image?.Dispose(); } };
+            Disposed += (_,_) => { pending?.Cancel(); previewPending?.Cancel(); foreach(var p in pictures) { if(p!=null) p.Image?.Dispose(); } foreach(var n in navButtons)n.Image?.Dispose(); tips.Dispose(); theme.Dispose(); };
             Trace.Write("ALL-style panel constructed; " + BuildIdentity.Description);
-            Report("Ready | " + BuildIdentity.Revision);
+            Report("Ready");
         }
 
         private static string WorkerDirectory()
@@ -281,7 +308,7 @@ namespace AltiumRLoaderHost
             if (string.IsNullOrEmpty(location)) throw new InvalidOperationException("Cannot resolve host installation path.");
             return Path.Combine(Path.GetDirectoryName(location), "AltiumRLoader.Workers");
         }
-        private void Report(string message) { if (!IsDisposed) status.Text = message; }
+        private void Report(string message) { if (!IsDisposed) { status.Text=message.Replace("\r"," ").Replace("\n"," | "); tips.SetToolTip(status,message); } }
         private void SelectionChanged()
         {
             var hit = SelectedHit;
@@ -298,6 +325,8 @@ namespace AltiumRLoaderHost
             if (IsDisposed) return;
             var hit = SelectedHit;
             details.Text = hit == null ? "" : $"{hit.Mpn}\r\n{hit.Manufacturer}\r\n{hit.Description}\r\nPackage: {hit.Package}\r\nECAD: {hit.Ecad?.ToString() ?? "unknown"}; 3D: {hit.Model3d?.ToString() ?? "unknown"}";
+            if(hit==null)details.Text="Select a component to view its description.";
+            tips.SetToolTip(details,details.Text);
             moreInfo.Enabled = hit?.Source == "snap_magic";
             fetch.Enabled = pending == null && hit?.Source == "snap_magic" && hit.Ecad != false;
             place.Enabled = pending == null && captured != null && ReferenceEquals(captured.Hit,hit)
@@ -427,6 +456,8 @@ namespace AltiumRLoaderHost
             Color accent=dark?Color.FromArgb(58,100,143):SystemColors.Highlight;
             control.ForeColor=fg;
             control.BackColor=control is PictureBox p?(p.Image==null?field:Color.White):control is TextBox or ComboBox?field:bg;
+            if(ReferenceEquals(control,details)||ReferenceEquals(control,status))control.BackColor=field;
+            if(control is RadioButton radio){radio.UseVisualStyleBackColor=false;radio.FlatStyle=FlatStyle.Flat;}
             if(control is Button button)
             {
                 button.FlatStyle=FlatStyle.Flat; button.UseVisualStyleBackColor=false;
@@ -444,6 +475,36 @@ namespace AltiumRLoaderHost
                 grid.AlternatingRowsDefaultCellStyle.BackColor=dark?Color.FromArgb(45,45,45):light?Color.FromArgb(246,246,246):field;
             }
             foreach(Control child in control.Controls) ApplyTheme(child);
+        }
+        private void OpenExternal(string target){
+            try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});}
+            catch(Exception ex){MessageBox.Show(this,ex.Message,"AltiumRLoader");}
+        }
+        private void RefreshNavigation(){
+            for(int i=0;i<navButtons.Count;i++){
+                var b=navButtons[i];var old=b.Image;
+                b.BackColor=i==currentPage?Color.FromArgb(58,100,143):theme.SelectedIndex==0?Color.FromArgb(68,68,68):SystemColors.Control;
+                b.ForeColor=i==currentPage?Color.White:ForeColor;
+                b.Image=NavigationIcon(i,b.ForeColor);
+                old?.Dispose();
+            }
+        }
+        private static Bitmap NavigationIcon(int index,Color color){
+            var bitmap=new Bitmap(26,26);
+            using var g=Graphics.FromImage(bitmap);
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var pen=new Pen(color,1.8f);pen.StartCap=pen.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+            if(index==0){
+                g.DrawRectangle(pen,7,5,12,16);
+                for(int y=8;y<=18;y+=5){g.DrawLine(pen,3,y,7,y);g.DrawLine(pen,19,y,23,y);}
+                g.DrawLine(pen,11,5,11,8);
+            }else if(index==1){
+                g.DrawEllipse(pen,5,5,16,16);g.DrawEllipse(pen,10,10,6,6);
+                for(int i=0;i<8;i++){double a=i*Math.PI/4;g.DrawLine(pen,(float)(13+8*Math.Cos(a)),(float)(13+8*Math.Sin(a)),(float)(13+11*Math.Cos(a)),(float)(13+11*Math.Sin(a)));}
+            }else{
+                g.DrawEllipse(pen,2,2,22,22);g.DrawArc(pen,8,6,10,9,180,270);g.DrawLine(pen,13,15,13,17);g.DrawLine(pen,13,20,13,20.5f);
+            }
+            return bitmap;
         }
         private void OpenInformation()
         {
