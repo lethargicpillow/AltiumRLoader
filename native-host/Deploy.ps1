@@ -36,7 +36,7 @@ if ($Action -eq 'Install') {
             if ((Get-FileHash -LiteralPath $target).Hash -ne $hash) { throw "Copy verification failed: $target" }
             $entries += @{path=$rel;sha256=$hash}
         }
-        [IO.File]::WriteAllText($manifest,($entries | ConvertTo-Json -Depth 3))
+        [IO.File]::WriteAllText($manifest,(ConvertTo-Json -InputObject $entries -Depth 3))
     } catch {
         foreach ($t in $created) { Remove-Item -LiteralPath $t -ErrorAction Continue }
         if (Test-Path -LiteralPath $workerDir) { Remove-Item -LiteralPath $workerDir -Recurse -Force }
@@ -45,10 +45,16 @@ if ($Action -eq 'Install') {
     Write-Host 'Installed. Open Altium > Panels > AltiumRLoader.'
 } else {
     if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Installation manifest missing; refusing removal.' }
-    $entries = @(Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json)
+    # Windows PowerShell 5.1 emits a JSON array as a single pipeline object.
+    # Do not wrap ConvertFrom-Json in @(...): that can create a nested array.
+    $entries = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if ($null -eq $entries -or $entries.Count -eq 0) { throw 'Empty installation manifest.' }
     $known = @{}
     foreach ($e in $entries) {
-        $rel = [string]$e.path
+        if ($null -eq $e -or $e.path -isnot [string] -or $e.sha256 -isnot [string] -or $e.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Invalid installation manifest entry.'
+        }
+        $rel = $e.path
         if ($rel -notin @('AltiumRLoader.Native.dll','AltiumRLoader.ins') -and ($rel -notmatch '^AltiumRLoader\.Workers\\[^:]+$' -or ($rel -split '\\') -contains '..')) { throw 'Unexpected manifest path.' }
         $target = [IO.Path]::GetFullPath((Join-Path $AltiumSystem $rel))
         if ($known.ContainsKey($target)) { throw 'Duplicate manifest path.' }

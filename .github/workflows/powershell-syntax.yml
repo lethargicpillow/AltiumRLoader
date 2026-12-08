@@ -20,3 +20,6 @@ jobs:
             }
           }
           if ($failed) { exit 1 }
+      - name: Exercise install and removal with Windows PowerShell 5.1
+        shell: powershell
+        run: .\native-host\tests\Deploy.Tests.ps1
