@@ -7,7 +7,7 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length != 1 || !Uri.TryCreate(args[0], UriKind.Absolute, out var part)
+        if (args.Length < 1 || args.Length > 2 || !Uri.TryCreate(args[0], UriKind.Absolute, out var part)
             || !BrowserForm.IsSite(part) || !part.AbsolutePath.StartsWith("/parts/", StringComparison.Ordinal)
             || !part.AbsolutePath.EndsWith("/view-part/", StringComparison.Ordinal))
         {
@@ -16,8 +16,14 @@ internal static class Program
         }
         // Strip tracking parameters; never persist signed URLs.
         part = new UriBuilder(part) { Query = "", Fragment = "" }.Uri;
+        string runId = Guid.NewGuid().ToString("N");
+        if (args.Length == 2)
+        {
+            if (!Guid.TryParseExact(args[1],"N",out var supplied)) return 2;
+            runId = supplied.ToString("N");
+        }
         ApplicationConfiguration.Initialize();
-        using var form = new BrowserForm(part);
+        using var form = new BrowserForm(part,runId);
         Application.Run(form);
         return form.Succeeded ? 0 : 1;
     }
@@ -32,14 +38,15 @@ internal sealed class BrowserForm : Form
     private readonly Button loginButton = new() { Text = "Sign in", AutoSize = true, Enabled = false };
     private readonly Uri part;
     private readonly string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AltiumRLoader", "browser-probe");
-    private readonly string runId = Guid.NewGuid().ToString("N");
+    private readonly string runId;
     private string? captureDir;
     private CoreWebView2DownloadOperation? active;
     public bool Succeeded { get; private set; }
 
-    internal BrowserForm(Uri part)
+    internal BrowserForm(Uri part, string runId)
     {
         this.part = part;
+        this.runId = runId;
         Text = "AltiumRLoader - SnapMagic browser probe";
         Width = 1200; Height = 850;
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 42 };
@@ -113,6 +120,7 @@ internal sealed class BrowserForm : Form
             return;
         }
         var ext = Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
+        var sourceFilename = Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath));
         if (ext is not (".zip" or ".intlib" or ".schlib" or ".pcblib" or ".lia"))
         {
             e.Cancel = true;
@@ -152,7 +160,7 @@ internal sealed class BrowserForm : Form
                     if (bytes <= 0 || bytes > Limit || !SignatureMatches(staging, ext))
                         throw new InvalidDataException();
                     File.Move(staging, final, overwrite: false);
-                    Console.WriteLine(JsonSerializer.Serialize(new { path = final, bytes, extension = ext, validation = "signature_only" }));
+                    Console.WriteLine(JsonSerializer.Serialize(new { path = final, bytes, extension = ext, source_filename = sourceFilename, validation = "signature_only" }));
                     Succeeded = true;
                     status.Text = "Captured: " + final + " (" + bytes + " bytes). Close this window.";
                 }
