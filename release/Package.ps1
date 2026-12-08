@@ -1,0 +1,89 @@
+param([string]$Iscc='', [string]$OutputRoot=(Join-Path $env:USERPROFILE 'Downloads'))
+$ErrorActionPreference='Stop'
+$repo=Split-Path $PSScriptRoot -Parent
+$head=(& git -C $repo rev-parse HEAD)
+if($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$'){throw 'Cannot determine HEAD.'}
+$dirty=(& git -C $repo status --porcelain --untracked-files=no)
+if($LASTEXITCODE -ne 0 -or $dirty){throw 'Tracked sources must be clean.'}
+$build=Join-Path $repo 'native-host\build'
+$identity=Get-Content -LiteralPath (Join-Path $build 'build-identity.json') -Raw | ConvertFrom-Json
+if($identity.revision -ne $head -or (Get-FileHash -LiteralPath (Join-Path $build 'host\AltiumRLoader.Native.dll')).Hash -ne $identity.sha256){throw 'Build does not match HEAD.'}
+if(!$Iscc){
+    foreach($base in @(${env:ProgramFiles(x86)},$env:ProgramFiles)){
+        if(!$base){continue}
+        $candidate=Join-Path $base 'Inno Setup 6\ISCC.exe'
+        if(Test-Path -LiteralPath $candidate -PathType Leaf){$Iscc=$candidate;break}
+    }
+}
+if(!$Iscc -or !(Test-Path -LiteralPath $Iscc -PathType Leaf)){throw 'Inno Setup ISCC.exe not found. Specify -Iscc with its full path.'}
+$root=Join-Path $OutputRoot ('AltiumRLoader-1.0.0-'+(Get-Date -Format yyyyMMdd-HHmmss)+'-'+[Guid]::NewGuid().ToString('N').Substring(0,6))
+$stage=Join-Path $root 'stage'
+$payload=Join-Path $stage 'payload'
+$dest=Join-Path $payload 'build'
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+foreach($name in @('Deploy.ps1')){Copy-Item -LiteralPath (Join-Path $repo "native-host\$name") -Destination $payload}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.ps1'),(Join-Path $repo 'README.md'),(Join-Path $repo 'SECURITY.md'),(Join-Path $PSScriptRoot 'RELEASE.md') -Destination $payload
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Setup.iss') -Destination $stage
+foreach($name in @('AltiumRLoader.ins','build-identity.json')){Copy-Item -LiteralPath (Join-Path $build $name) -Destination $dest}
+New-Item -ItemType Directory -Path (Join-Path $dest 'host') | Out-Null
+Copy-Item -LiteralPath (Join-Path $build 'host\AltiumRLoader.Native.dll') -Destination (Join-Path $dest 'host')
+Copy-Item -LiteralPath (Join-Path $build 'AltiumRLoader.Workers') -Destination $dest -Recurse
+# Only compiler output and explicit documentation. Reject unexpected
+# provider/user artifacts and proprietary SDK binaries in compiler output.
+foreach($file in Get-ChildItem -LiteralPath $dest -Recurse -File -Force){
+    if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $file.Name -match '^(Altium\.|Cookies$|Login Data$|Preferences$|model\.|host\.log$|install-manifest\.json$)' -or $file.Extension -notin @('.dll','.exe','.json','.ins','.xml','.pdb','.txt','.dat','.pri')){
+        throw "Unexpected binary payload file: $($file.FullName)"
+    }
+}
+$licenses=Join-Path $payload 'THIRD-PARTY'
+New-Item -ItemType Directory -Path $licenses | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'Cargo.lock') -Destination $licenses
+$metadata=(& cargo metadata --manifest-path (Join-Path $repo 'Cargo.toml') --locked --format-version 1)
+if($LASTEXITCODE -ne 0){throw 'Cannot resolve dependency metadata.'}
+$packages=($metadata | ConvertFrom-Json).packages
+$inventory=@()
+foreach($p in $packages){
+    if(!$p.source){continue}
+    $inventory+=@{name=$p.name;version=$p.version;license=$p.license;repository=$p.repository}
+    $folder=Join-Path $licenses ($p.name+'-'+$p.version)
+    $source=Split-Path $p.manifest_path -Parent
+    $notices=@(Get-ChildItem -LiteralPath $source -File -Force | Where-Object {$_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT|UNLICENSE|AUTHORS)([._-]|$)'})
+    if($p.license_file){$notices+=Get-Item -LiteralPath (Join-Path $source $p.license_file)}
+    foreach($notice in $notices){New-Item -ItemType Directory -Path $folder -Force | Out-Null;Copy-Item -LiteralPath $notice.FullName -Destination $folder -Force}
+}
+[IO.File]::WriteAllText((Join-Path $licenses 'rust-dependencies.json'),(ConvertTo-Json -InputObject $inventory -Depth 4))
+$nugetRoot=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{Join-Path $env:USERPROFILE '.nuget\packages'}
+# Record .NET and WebView2 package notices from the exact resolved assets.
+$assets=Get-Content -LiteralPath (Join-Path $repo 'browser-probe\obj\project.assets.json') -Raw | ConvertFrom-Json
+$nugetInventory=@()
+foreach($entry in $assets.libraries.PSObject.Properties){
+    if($entry.Value.type -ne 'package'){continue}
+    $rel=$entry.Value.path
+    $nugetInventory+=$entry.Name
+    $source=$null
+    foreach($folder in $assets.packageFolders.PSObject.Properties.Name){
+        $candidate=Join-Path $folder $rel
+        if(Test-Path -LiteralPath $candidate -PathType Container){$source=$candidate;break}
+    }
+    if(!$source){throw "NuGet dependency not found: $($entry.Name)"}
+    $target=Join-Path $licenses ('nuget-'+($entry.Name -replace '[^a-zA-Z0-9._-]','_'))
+    foreach($notice in Get-ChildItem -LiteralPath $source -Recurse -File | Where-Object {$_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|THIRD.?PARTY.?NOTICES|COPYRIGHT)([._-]|$)' -or $_.Extension -eq '.nuspec'}){
+        $relative=$notice.FullName.Substring($source.Length+1)
+        $to=Join-Path $target $relative
+        New-Item -ItemType Directory -Path (Split-Path $to -Parent) -Force | Out-Null
+        Copy-Item -LiteralPath $notice.FullName -Destination $to -Force
+    }
+}
+[IO.File]::WriteAllText((Join-Path $licenses 'nuget-dependencies.json'),(ConvertTo-Json -InputObject $nugetInventory))
+$entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {@{path=$_.FullName.Substring($payload.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
+[IO.File]::WriteAllText((Join-Path $payload 'payload-manifest.json'),(ConvertTo-Json -InputObject $entries -Depth 3))
+$bundle=Join-Path $root 'AltiumRLoader-1.0.0-bundle.zip'
+Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $bundle -CompressionLevel Optimal
+& $Iscc ('/O'+$root) (Join-Path $stage 'Setup.iss')
+if($LASTEXITCODE -ne 0){throw 'Inno Setup compilation failed.'}
+$setup=Join-Path $root 'AltiumRLoader-1.0.0-Setup.exe'
+if(!(Test-Path -LiteralPath $setup -PathType Leaf)){throw 'Setup.exe missing.'}
+$lines=@($setup,$bundle)|ForEach-Object {((Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant()+'  '+(Split-Path $_ -Leaf))}
+[IO.File]::WriteAllLines((Join-Path $root 'SHA256SUMS.txt'),[string[]]$lines,[Text.Encoding]::ASCII)
+Write-Host "Release candidate: $root"
+Write-Host 'Not published. Review THIRD-PARTY and run installation acceptance first.'

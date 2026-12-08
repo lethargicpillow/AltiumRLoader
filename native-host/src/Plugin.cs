@@ -167,11 +167,13 @@ namespace AltiumRLoaderHost
         private readonly Button cancel = new PanelActionButton { Text = "Cancel", AutoSize = true, Enabled = false };
         private readonly DataGridView results = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BorderStyle = BorderStyle.None, AutoGenerateColumns = false };
         private readonly Label details = new Label { Dock=DockStyle.Fill, AutoEllipsis=true, Padding=new Padding(6), TextAlign=ContentAlignment.TopLeft };
-        private readonly TextBox reference = new TextBox { Dock = DockStyle.Fill };
+        private string reference="";
         private readonly Label status = new Label { Dock=DockStyle.Fill, AutoEllipsis=true, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(4,0,4,0) };
         private readonly ToolTip tips=new ToolTip();
         private readonly List<Button> navButtons=new List<Button>();
         private int currentPage;
+        private readonly Label accountStatus=new Label{AutoSize=true,Text="Saved account: not checked"};
+        private readonly TableLayoutPanel actionRow=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3,RowCount=1,Margin=new Padding(3,0,3,6)};
         private readonly TextBox archivePath=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,BorderStyle=BorderStyle.FixedSingle};
         private CancellationTokenSource pending;
         private CapturedLibrary captured;
@@ -219,7 +221,7 @@ namespace AltiumRLoaderHost
                     AutoSize=false,MinimumSize=Size.Empty,Margin=new Padding(2),Padding=new Padding(0,1,0,1),
                     TextImageRelation=TextImageRelation.ImageAboveText,TextAlign=ContentAlignment.MiddleCenter,ImageAlign=ContentAlignment.MiddleCenter };
                 navButtons.Add(button);
-                button.Click += (_,_) => { currentPage=index; for(int j=0;j<3;j++) pageList[j].Visible=j==index; pageList[index].BringToFront(); RefreshNavigation(); };
+                button.Click += async (_,_) => { currentPage=index; for(int j=0;j<3;j++) pageList[j].Visible=j==index; pageList[index].BringToFront(); RefreshNavigation(); if(index==1&&pending==null&&!placing)await Run(CheckAccountAsync); };
                 navigation.Controls.Add(button,i,0);
             }
             shell.Controls.Add(navigation,0,1);
@@ -270,10 +272,17 @@ namespace AltiumRLoaderHost
             results.ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.Single;
             results.CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal;
             layout.Controls.Add(results,0,3);
-            var actions = new FlowLayoutPanel { Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Margin=new Padding(3,0,3,6) };
-            actions.Controls.AddRange(new Control[]{moreInfo,fetch,place});
-            foreach(var button in new[]{moreInfo,fetch,place}) {button.MinimumSize=new Size(0,Math.Max(30,Font.Height+12));button.Padding=new Padding(8,0,8,0);}
-            layout.Controls.Add(actions,0,4);
+            int actionHeight=Math.Max(34,Font.Height+16);
+            actionRow.RowStyles.Add(new RowStyle(SizeType.Absolute,actionHeight));
+            for(int i=0;i<3;i++)actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
+            moreInfo.Text="Details";fetch.Text="Download";
+            var actionButtons=new[]{moreInfo,fetch,place};
+            for(int i=0;i<3;i++){
+                var button=actionButtons[i];button.AutoSize=false;button.Dock=DockStyle.Fill;
+                button.MinimumSize=Size.Empty;button.Padding=Padding.Empty;button.Margin=new Padding(0,0,i==2?0:4,0);
+                actionRow.Controls.Add(button,i,0);
+            }
+            layout.Controls.Add(actionRow,0,4);
             layout.Controls.Add(details,0,5);
             var previews = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
             var titles = new[]{"Symbol","Footprint","3D model"};
@@ -297,11 +306,6 @@ namespace AltiumRLoaderHost
             void ResizePreviewRow() { layout.RowStyles[6].Height=Math.Max(96,Math.Min(224,Math.Min(Math.Max(96,components.ClientSize.Height/3),(layout.ClientSize.Width-24)/3+Font.Height*2+10))); }
             layout.SizeChanged += (_,_) => ResizePreviewRow();
             ResizePreviewRow();
-            var refLine = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1 };
-            refLine.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            refLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            refLine.Controls.Add(new Label { Text = "Library reference", AutoSize = true, Anchor = AnchorStyles.Left },0,0);
-            refLine.Controls.Add(reference,1,0);
             layout.Controls.Add(status,0,7);
             var settingsLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
             settings.Controls.Add(settingsLayout);
@@ -318,16 +322,30 @@ namespace AltiumRLoaderHost
                 themeChoices.Controls.Add(option);
             }
             settingsLayout.Controls.Add(themeChoices);
-            settingsLayout.Controls.Add(new Label {Text="Providers",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
-            settingsLayout.Controls.Add(new Label {Text="SamacSys: saved account in Windows Credential Manager.\r\nSnapMagic: saved browser profile.\r\nEasyEDA: catalog search.",AutoSize=true,MaximumSize=new Size(350,0)});
-            settingsLayout.Controls.Add(new Label{Text="Diagnostics / SDK test",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
-            settingsLayout.Controls.Add(refLine);
+            settingsLayout.Controls.Add(new Label {Text="SamacSys account",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
+            settingsLayout.Controls.Add(accountStatus);
+            var accountActions=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=3,RowCount=1};
+            accountActions.RowStyles.Add(new RowStyle(SizeType.Absolute,actionHeight));
+            var signIn=new PanelActionButton{Text="Sign in",Dock=DockStyle.Fill,Margin=new Padding(0,0,4,0)};
+            var signOut=new PanelActionButton{Text="Sign out",Dock=DockStyle.Fill,Margin=new Padding(0,0,4,0)};
+            var checkAccount=new PanelActionButton{Text="Check",Dock=DockStyle.Fill,Margin=Padding.Empty};
+            for(int i=0;i<3;i++)accountActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/3));
+            accountActions.Controls.Add(signIn,0,0);accountActions.Controls.Add(signOut,1,0);accountActions.Controls.Add(checkAccount,2,0);
+            signIn.Click+=async(_,_)=>await Run(SignInAsync);
+            signOut.Click+=async(_,_)=>await Run(SignOutAsync);
+            checkAccount.Click+=async(_,_)=>await Run(CheckAccountAsync);
+            settingsLayout.Controls.Add(accountActions);
+            settingsLayout.Controls.Add(new Label{Text="SnapMagic",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
+            settingsLayout.Controls.Add(new Label{Text="Manage sign-in and saved passwords in the download browser.",AutoSize=true,MaximumSize=new Size(350,0)});
+            settingsLayout.Controls.Add(new Label{Text="EasyEDA / LCSC: catalog search only.",AutoSize=true,MaximumSize=new Size(350,0)});
             settingsLayout.Controls.Add(new Label{Text="SamacSys archive",AutoSize=true,Font=new Font(Font,FontStyle.Bold),Margin=new Padding(3,14,3,3)});
             archivePath.Text=ReadArchiveRoot();
             settingsLayout.Controls.Add(archivePath);
-            var archiveActions=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true};
-            var changeArchive=new PanelActionButton{Text="Change folder",AutoSize=true,MinimumSize=new Size(0,30)};
-            var openArchive=new PanelActionButton{Text="Open archive",AutoSize=true,MinimumSize=new Size(0,30)};
+            var archiveActions=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=2,RowCount=1};
+            archiveActions.RowStyles.Add(new RowStyle(SizeType.Absolute,actionHeight));
+            archiveActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));archiveActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+            var changeArchive=new PanelActionButton{Text="Change folder",Dock=DockStyle.Fill,Margin=new Padding(0,0,4,0)};
+            var openArchive=new PanelActionButton{Text="Open archive",Dock=DockStyle.Fill,Margin=Padding.Empty};
             changeArchive.Click+=(_,_)=>{
                 if(pending!=null||placing)return;
                 using var dialog=new FolderBrowserDialog{SelectedPath=archivePath.Text,Description="Select permanent SamacSys component archive"};
@@ -341,19 +359,8 @@ namespace AltiumRLoaderHost
                 }catch(Exception ex){MessageBox.Show(this,ex.Message,"Archive");}
             };
             openArchive.Click+=(_,_)=>{try{Directory.CreateDirectory(archivePath.Text);OpenExternal(archivePath.Text);}catch(Exception ex){MessageBox.Show(this,ex.Message,"Archive");}};
-            archiveActions.Controls.AddRange(new Control[]{changeArchive,openArchive});
+            archiveActions.Controls.Add(changeArchive,0,0);archiveActions.Controls.Add(openArchive,1,0);
             settingsLayout.Controls.Add(archiveActions);
-            var importCbTest = new Button { Text = "Import CB JSON (SDK test)", Dock = DockStyle.Top, AutoSize = true };
-            importCbTest.Click += (_,_) =>
-            {
-                if (pending != null || placing || IsDisposed) return;
-                placing = true;
-                importCbTest.Enabled = false;
-                try { CbSdkImport.RunDialog(this); }
-                catch (Exception ex) { Trace.Write("CB SDK test failed: " + ex); MessageBox.Show(this, ex.Message, "CB SDK test", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-                finally { placing = false; if (!IsDisposed) importCbTest.Enabled = true; }
-            };
-            settingsLayout.Controls.Add(importCbTest);
             var helpLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(8)};
             helpLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             helpLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -361,11 +368,11 @@ namespace AltiumRLoaderHost
             help.Controls.Add(helpLayout);
             helpLayout.Controls.Add(new Label{Text="AltiumRLoader",AutoSize=true,Font=new Font(Font,FontStyle.Bold)},0,0);
             helpLayout.Controls.Add(new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,
-                Text="COMPONENTS\r\nSelect sources, search and select a result. Click a preview to enlarge.\r\n\r\nSAMACSYS\r\nActivate a saved schematic in a PCB project, search and click Add to design. CB and declared STEP are downloaded and validated; native libraries are created at their final project paths. The original source files are archived. Check placement and ECO before saving.\r\n\r\nSNAPMAGIC\r\nDownload Altium IntLib in the provider browser. After capture, use Add to design in a saved PCB project. The exact reference can be adjusted in Settings / Diagnostics.\r\n\r\nEASYEDA\r\nCatalog search only.\r\n\r\nBUILD\r\n"+BuildIdentity.Revision+"\r\n"+BuildIdentity.Assembly.Location+"\r\n"+WorkerDirectory()},0,1);
+                Text=HelpText+"\r\n\r\nBUILD\r\n"+BuildIdentity.Revision+"\r\n"+BuildIdentity.Assembly.Location},0,1);
             var helpLinks=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true};
-            var docs=new Button{Text="Project README",AutoSize=true};
+            var docs=new PanelActionButton{Text="Project README",AutoSize=true,MinimumSize=new Size(0,actionHeight)};
             docs.Click+=(_,_)=>OpenExternal("https://github.com/lethargicpillow/AltiumRLoader");
-            var log=new Button{Text="Open log",AutoSize=true};
+            var log=new PanelActionButton{Text="Open log",AutoSize=true,MinimumSize=new Size(0,actionHeight)};
             log.Click+=(_,_)=>OpenExternal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AltiumRLoader","host.log"));
             helpLinks.Controls.AddRange(new Control[]{docs,log});
             helpLayout.Controls.Add(helpLinks,0,2);
@@ -401,7 +408,7 @@ namespace AltiumRLoaderHost
             if (!ReferenceEquals(hit,lastSelection))
             {
                 lastSelection = hit;
-                if (captured != null && !ReferenceEquals(captured.Hit,hit)) { captured=null; reference.Clear(); }
+                if (captured != null && !ReferenceEquals(captured.Hit,hit)) { captured=null; reference=""; }
                 StartPreviews();
             }
             UpdateSelection();
@@ -413,7 +420,11 @@ namespace AltiumRLoaderHost
             details.Text = hit == null ? "" : $"{hit.Mpn}\r\n{hit.Manufacturer}\r\n{hit.Description}\r\nPackage: {hit.Package}\r\nECAD: {hit.Ecad?.ToString() ?? "unknown"}; 3D: {hit.Model3d?.ToString() ?? "unknown"}";
             if(hit==null)details.Text="Select a component to view its description.";
             tips.SetToolTip(details,details.Text);
-            moreInfo.Enabled = hit?.Source == "snap_magic";
+            bool isSnap=hit?.Source=="snap_magic";
+            moreInfo.Visible=isSnap;moreInfo.Enabled=isSnap;
+            actionRow.ColumnStyles[0].Width=isSnap?33.333f:0;
+            actionRow.ColumnStyles[1].Width=isSnap?33.333f:0;
+            actionRow.ColumnStyles[2].Width=isSnap?33.334f:100;
             fetch.Visible=hit?.Source=="snap_magic";
             fetch.Enabled = pending == null && hit?.Source == "snap_magic" && hit.Ecad != false;
             place.Enabled = pending == null && !placing && ((hit?.Source=="samac_sys" && hit.Ecad==true)
@@ -452,13 +463,14 @@ namespace AltiumRLoaderHost
                 if (!IsDisposed) SelectionChanged();
             }
         }
-        private static async Task<(int Exit,string Output)> RunWorker(string relative, IEnumerable<string> args, TimeSpan timeout, CancellationToken token)
+        private static async Task<(int Exit,string Output)> RunWorker(string relative, IEnumerable<string> args, TimeSpan timeout, CancellationToken token,string stdin=null)
         {
             string path = Path.Combine(WorkerDirectory(),relative);
             if (!File.Exists(path)) throw new InvalidOperationException("Worker is missing: " + relative);
             var info = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(path),
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput=stdin!=null, WorkingDirectory = Path.GetDirectoryName(path),
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+            if(stdin!=null)info.StandardInputEncoding=new UTF8Encoding(false);
             foreach (var a in args) info.ArgumentList.Add(a);
             using var process = new Process { StartInfo = info };
             token.ThrowIfCancellationRequested();
@@ -469,10 +481,14 @@ namespace AltiumRLoaderHost
             deadline.CancelAfter(timeout);
             try
             {
+                if(stdin!=null){
+                    try{await process.StandardInput.WriteAsync(stdin.AsMemory(),deadline.Token);await process.StandardInput.FlushAsync(deadline.Token);}
+                    finally{process.StandardInput.Close();}
+                }
                 await process.WaitForExitAsync(deadline.Token);
                 await Task.WhenAll(output,errors).WaitAsync(deadline.Token);
             }
-            catch (OperationCanceledException)
+            catch
             {
                 try { if (!process.HasExited) process.Kill(entireProcessTree:true); } catch { }
                 throw;
@@ -494,7 +510,7 @@ namespace AltiumRLoaderHost
             if (easy.Checked) sources.Add("easyeda");
             if (snap.Checked) sources.Add("snapmagic");
             if (sources.Count == 0) throw new InvalidOperationException("Select at least one source.");
-            captured = null; lastSelection = null; populating=true; try { results.Rows.Clear(); } finally { populating=false; } reference.Clear(); UpdateSelection(); StartPreviews(); Report("Searching...");
+            captured = null; lastSelection = null; populating=true; try { results.Rows.Clear(); } finally { populating=false; } reference=""; UpdateSelection(); StartPreviews(); Report("Searching...");
             var r = await RunWorker("altiumrloader-core.exe",new[]{"catalog-search",string.Join(",",sources),text},TimeSpan.FromSeconds(150),token);
             token.ThrowIfCancellationRequested();
             if (IsDisposed) return;
@@ -669,7 +685,7 @@ namespace AltiumRLoaderHost
         private async Task FetchAsync(CancellationToken token)
         {
             if (SelectedHit is not Hit hit || hit.Source != "snap_magic" || hit.Ecad == false) return;
-            captured = null; reference.Clear();
+            captured = null; reference="";
             string url = $"https://www.snapeda.com/parts/{Segment(hit.Mpn)}/{Segment(hit.Manufacturer)}/view-part/";
             string captureId = Guid.NewGuid().ToString("N");
             Trace.Write("Browser capture started: "+captureId+"; "+hit.Source+"; "+hit.Id);
@@ -697,7 +713,7 @@ namespace AltiumRLoaderHost
             // Keep the exact hash to detect changes before the explicit placement test.
             string hash = Hash(actual);
             captured = new CapturedLibrary(hit,actual,hash,Str(record,"source_filename"));
-            reference.Text = hit.Mpn;
+            reference=hit.Mpn;
             Trace.Write("Capture accepted: "+captureId+"; "+ext+"; bytes="+file.Length);
             Report("Downloaded " + ext + " (" + file.Length + " bytes). " +
                 (ext == ".intlib" ? "Click Add to design." : "Import of this format is not implemented."));
@@ -741,6 +757,66 @@ namespace AltiumRLoaderHost
             return destination;
         }
 
+
+        private const string HelpText=
+            "ALTIUMRLOADER 1.0\r\n\r\n"+
+            "GET STARTED\r\n"+
+            "1. Sign in to SamacSys in Settings (your existing account is reused).\r\n"+
+            "2. Activate a saved SchDoc in a PCB project.\r\n"+
+            "3. Select a provider and search by part number or keywords.\r\n"+
+            "4. Select a result; inspect symbol, footprint and 3D previews.\r\n"+
+            "5. Click Add to design and place the symbol on the schematic.\r\n"+
+            "6. Run ECO, inspect pin mapping, layers and 3D alignment, then save.\r\n\r\n"+
+            "SAMACSYS\r\n"+
+            "Primary source. CB and any declared STEP are downloaded and validated. The SDK creates native SchLib/PcbLib in the project Libraries folder and attaches them. The original source data is retained in the configurable archive. No independent STEP download if the CB has no STEP assignment. If a declared STEP fails to download, import stops.\r\n\r\n"+
+            "SNAPMAGIC\r\n"+
+            "Reserve source. Select a result and click Download. Sign in if needed and download Altium IntLib using the provider browser. The browser closes after capture; click Add to design. ZIP/LIA and separate library downloads are not imported. Some supplier previews are damaged or unavailable; missing embedded STEP is not added separately.\r\n\r\n"+
+            "EASYEDA / LCSC\r\nCatalog search only. Import is not supported in this release.\r\n\r\n"+
+            "ARCHIVE AND SECURITY\r\n"+
+            "SamacSys sources are content-addressed. Search and acquisition still require a network connection; offline catalog search is not implemented. Account credentials stay in Windows Credential Manager, SnapMagic sign-in stays in its dedicated WebView2 profile. Sign out removes the saved SamacSys credential. Forget sign-in in the browser clears that profile. Uninstall preserves user data and project libraries.\r\n\r\n"+
+            "TROUBLESHOOTING\r\n"+
+            "Check your saved account, network and active schematic. Cancel stops the worker; synchronous SDK creation cannot be interrupted. If import fails, consult the status tooltip and Open log. Do not treat a preview or a provider availability flag as proof of electrical or mechanical correctness.";
+        private async Task CheckAccountAsync(CancellationToken token){
+            var r=await RunWorker("altiumrloader-core.exe",new[]{"samacsys-account-status"},TimeSpan.FromSeconds(20),token);
+            token.ThrowIfCancellationRequested();
+            if(IsDisposed)return;
+            if(r.Exit!=0){accountStatus.Text="Saved account: unavailable";throw new InvalidOperationException("Credential Manager unavailable.");}
+            using var json=JsonDocument.Parse(r.Output);
+            accountStatus.Text=json.RootElement.GetProperty("saved").GetBoolean()?"Saved account: present":"Saved account: not configured";
+            Report(accountStatus.Text);
+        }
+        private async Task SignInAsync(CancellationToken token){
+            using var dialog=new Form{Text="SamacSys sign in",ClientSize=new Size(360,190),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+            var form=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,Padding=new Padding(12),AutoScroll=true};
+            form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            var email=new TextBox{Dock=DockStyle.Top,MaxLength=320};
+            var password=new TextBox{Dock=DockStyle.Top,UseSystemPasswordChar=true,MaxLength=4096};
+            var ok=new PanelActionButton{Text="Sign in and remember",AutoSize=true,DialogResult=DialogResult.OK,MinimumSize=new Size(0,34)};
+            var cancelLogin=new PanelActionButton{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel,MinimumSize=new Size(0,34)};
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true};
+            actions.Controls.AddRange(new Control[]{ok,cancelLogin});
+            form.Controls.Add(new Label{Text="Email",AutoSize=true});form.Controls.Add(email);
+            form.Controls.Add(new Label{Text="Password",AutoSize=true});form.Controls.Add(password);
+            form.Controls.Add(actions);dialog.Controls.Add(form);
+            dialog.AcceptButton=ok;dialog.CancelButton=cancelLogin;ApplyTheme(dialog);
+            if(dialog.ShowDialog(this)!=DialogResult.OK){password.Clear();return;}
+            if(string.IsNullOrWhiteSpace(email.Text)||string.IsNullOrEmpty(password.Text)){password.Clear();throw new InvalidOperationException("Enter email and password.");}
+            string input=JsonSerializer.Serialize(new{email=email.Text.Trim(),password=password.Text});
+            password.Clear();
+            accountStatus.Text="Signing in...";
+            try{
+                var result=await RunWorker("altiumrloader-core.exe",new[]{"samacsys-login-stdin"},TimeSpan.FromSeconds(80),token,input);
+                token.ThrowIfCancellationRequested();
+                if(result.Exit!=0){accountStatus.Text="Sign-in failed";throw new InvalidOperationException("SamacSys sign-in failed. Check account and network.");}
+            }finally{input=null;}
+            await CheckAccountAsync(token);
+        }
+        private async Task SignOutAsync(CancellationToken token){
+            if(MessageBox.Show(this,"Remove the saved SamacSys credential from Windows Credential Manager?","SamacSys",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+            var r=await RunWorker("altiumrloader-core.exe",new[]{"logout"},TimeSpan.FromSeconds(20),token);
+            if(r.Exit!=0)throw new InvalidOperationException("Could not remove saved account.");
+            await CheckAccountAsync(token);
+        }
 
         private static string ArchiveSetting=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AltiumRLoader","archive-path.txt");
         private static string ReadArchiveRoot(){
@@ -874,7 +950,7 @@ namespace AltiumRLoaderHost
         {
             if (pending != null || placing || captured == null || !ReferenceEquals(captured.Hit,SelectedHit)) return;
             var item = captured;
-            string name = reference.Text.Trim();
+            string name = reference.Trim();
             if (name.Length == 0 || name.IndexOfAny(new[]{'|','\r','\n','='}) >= 0 || item.Path.IndexOf('|') >= 0
                 || !item.Path.EndsWith(".intlib",StringComparison.OrdinalIgnoreCase) || !File.Exists(item.Path) || Hash(item.Path) != item.Sha256)
                 throw new InvalidOperationException("Invalid or changed library/reference.");

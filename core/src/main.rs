@@ -7,9 +7,9 @@ fn main() {
 #[cfg(windows)]
 mod probe {
     use altiumrloader_core::{samacsys::{Credentials, Provider}, vault, catalog, easyeda, snapmagic};
-    use std::{error::Error, io::{self, Write}, path::Path};
+    use std::{error::Error, io::{self, Read, Write}, path::Path};
 
-    const USAGE: &str = "Usage:\n  login [--remember]\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  samacsys-diagnose-search KEYWORDS\n  samacsys-import PART_ID NEW_DIRECTORY\n  catalog-preview SOURCE ID MPN MANUFACTURER [IMAGE_3D_URL]\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
+    const USAGE: &str = "Usage:\n  login [--remember]\n  samacsys-login-stdin\n  samacsys-account-status\n  search KEYWORDS [--exact] [--session]\n  fetch PART_ID NEW_DIRECTORY [--step] [--altium-symbols] [--session]\n  catalog-search SOURCES KEYWORDS\n  samacsys-diagnose-search KEYWORDS\n  samacsys-import PART_ID NEW_DIRECTORY\n  catalog-preview SOURCE ID MPN MANUFACTURER [IMAGE_3D_URL]\n  easyeda-fetch LCSC_ID NEW_DIRECTORY\n  snapmagic-fetch UNIPART_ID NEW_DIRECTORY\n  logout";
 
     fn prompt() -> Result<Credentials, Box<dyn Error>> {
         print!("SamacSys email: ");
@@ -38,6 +38,25 @@ mod probe {
             Some("catalog-preview") if args.len() == 5 || args.len() == 6 => {
                 let images = altiumrloader_core::preview::get(&args[1],&args[2],&args[3],&args[4],args.get(5).map(String::as_str)).await;
                 println!("{}",serde_json::to_string(&images)?);
+            }
+            Some("samacsys-account-status") if args.len() == 1 => {
+                println!("{}",serde_json::json!({"saved":vault::load()?.is_some()}));
+            }
+            Some("samacsys-login-stdin") if args.len() == 1 => {
+                // A bounded private stdin pipe; no credential in arguments,
+                // environment, files or diagnostic output.
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Login { email:String, password:String }
+                let mut raw=zeroize::Zeroizing::new(Vec::new());
+                io::stdin().lock().take(16385).read_to_end(&mut *raw)?;
+                if raw.len()>16384 {return Err("invalid login input".into());}
+                let login:Login=serde_json::from_slice(&raw).map_err(|_|"invalid login input")?;
+                let c=Credentials::new(login.email.trim().to_owned(),login.password)?;
+                drop(raw);
+                Provider::new()?.login(&c).await?;
+                vault::save(&c)?;
+                println!("Login OK");
             }
             Some("samacsys-diagnose-search") if args.len() == 2 => {
                 let p = Provider::new()?;

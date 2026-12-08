@@ -30,9 +30,9 @@ try {
     & cargo build --release --workspace
     if ($LASTEXITCODE -ne 0) { throw 'Rust build failed.' }
     Copy-Item -LiteralPath (Join-Path $repo 'target\release\altiumrloader-core.exe') -Destination $workers
-    & dotnet publish (Join-Path $repo 'browser-probe\BrowserProbe.csproj') -c Release -r win-x64 --self-contained false -o (Join-Path $workers 'browser') --nologo
+    & dotnet publish (Join-Path $repo 'browser-probe\BrowserProbe.csproj') -c Release -r win-x64 --self-contained true -o (Join-Path $workers 'browser') --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Browser publish failed.' }
-    & dotnet build (Join-Path $PSScriptRoot 'src\AltiumRLoader.Native.csproj') -c Release -o (Join-Path $out 'host') "-p:AltiumSystem=$AltiumSystem" "-p:InformationalVersion=0.1.1+$revision" "-p:IncludeSourceRevisionInInformationalVersion=false" --nologo
+    & dotnet build (Join-Path $PSScriptRoot 'src\AltiumRLoader.Native.csproj') -c Release -o (Join-Path $out 'host') "-p:AltiumSystem=$AltiumSystem" "-p:Version=1.0.0" "-p:InformationalVersion=1.0.0+$revision" "-p:IncludeSourceRevisionInInformationalVersion=false" --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Host build failed.' }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AltiumRLoader.ins') -Destination $out
     foreach ($file in @('host\AltiumRLoader.Native.dll','AltiumRLoader.ins','AltiumRLoader.Workers\altiumrloader-core.exe','AltiumRLoader.Workers\browser\BrowserProbe.exe','AltiumRLoader.Workers\browser\BrowserProbe.dll')) {
