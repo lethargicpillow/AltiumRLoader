@@ -2,6 +2,8 @@
 
 Native ECAD library loader for Altium Designer. Rust handles catalog access and CB parsing; a C# host uses Altium's native SDK to create and place components.
 
+![AltiumRLoader interface](preview.png)
+
 ## Features
 
 | Provider | Catalog search | Previews | Import |
