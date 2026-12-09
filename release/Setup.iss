@@ -23,13 +23,20 @@ var
   TargetPage: TInputDirWizardPage;
   ExistingTarget: String;
 
+// The support directory is fixed by DefaultDirName and checked again
+// in PrepareToInstall. {app} is not initialized in InitializeWizard.
+function TargetFile: String;
+begin
+  Result := ExpandConstant('{autopf}\AltiumRLoader\altium-target.txt');
+end;
+
 function ReadTarget(var Target: String): Boolean;
 var
   Lines: TArrayOfString;
 begin
   Result := False;
   Target := '';
-  if not LoadStringsFromFile(ExpandConstant('{app}\altium-target.txt'), Lines) then Exit;
+  if not LoadStringsFromFile(TargetFile(), Lines) then Exit;
   if GetArrayLength(Lines) <> 1 then Exit;
   Target := Lines[0];
   Result := (Target <> '') and (Pos('"', Target) = 0);
@@ -41,7 +48,7 @@ var
 begin
   SetArrayLength(Lines, 1);
   Lines[0] := Target;
-  Result := SaveStringsToUTF8File(ExpandConstant('{app}\altium-target.txt'), Lines, False);
+  Result := SaveStringsToUTF8File(TargetFile(), Lines, False);
 end;
 
 procedure InitializeWizard;
@@ -52,7 +59,7 @@ begin
   TargetPage.Add('Altium Designer folder:');
   TargetPage.Values[0] := ExpandConstant('{autopf}\Altium\AD24');
   ExistingTarget := '';
-  if FileExists(ExpandConstant('{app}\altium-target.txt')) then begin
+  if FileExists(TargetFile()) then begin
     if not ReadTarget(ExistingTarget) then
       RaiseException('Existing Altium installation location is invalid.');
     TargetPage.Values[0] := ExistingTarget;
@@ -99,7 +106,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\AltiumRLoader')) <> 0 then
+  if CompareText(WizardDirValue, ExpandConstant('{autopf}\AltiumRLoader')) <> 0 then
     Result := 'The installer support directory must be under Program Files.';
   if Pos('"', TargetPage.Values[0]) <> 0 then Result := 'Invalid Altium path.';
   if (ExistingTarget <> '') and (CompareText(ExistingTarget, TargetPage.Values[0]) <> 0) then
@@ -119,6 +126,6 @@ begin
     MsgBox('Removal refused. Close Altium and check the installation manifest. User data is unchanged.', mbError, MB_OK);
     Exit;
   end;
-  DeleteFile(ExpandConstant('{app}\altium-target.txt'));
+  DeleteFile(TargetFile());
   Result := True;
 end;
