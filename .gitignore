@@ -1,9 +1,34 @@
+# Compiler and IDE output
+/target/
 **/bin/
 **/obj/
 **/build/
 .vs/
 *.user
-/target/
+*.suo
+*.pdb
+*.dll
+*.exe
+*.zip
+*.7z
+*.tar.gz
+
+# Local diagnostics, settings and provider artifacts
 /probe-output/
+/dist/
+/artifacts/
+*.log
+*.har
+*.dmp
+.env
+.env.*
 **/model.cb
 **/model.step
+**/model.json
+**/network.json
+**/archive-path.txt
+**/remember-password.txt
+**/host.log
+**/profiles/
+**/captures/
+**/Archive/

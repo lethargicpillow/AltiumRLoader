@@ -1,4 +1,4 @@
-# Security and release checklist
+# Security and privacy
 
 ## Credential boundary
 
@@ -14,10 +14,10 @@
 - No credentials, profiles, captured components or project data in binary/source packages. No signing key is supplied: installer is unsigned unless separately Authenticode-signed. SHA-256 detects corruption against a trusted checksum; it is not publisher authentication.
 - WebView2 Runtime must be installed; it is not silently downloaded or installed by Setup.
 - User archives and project libraries remain on uninstall. Explicit account/profile removal is a separate user action.
-- Supply chain: record exact resolved Cargo.lock and dependency licenses/metadata in the binary bundle; review redistribution terms of dependency files before publishing. No proprietary Altium SDK binaries in release.
+- Supply chain: include the resolved Cargo.lock, dependency metadata and notices for Rust crates, WebView2 and both self-contained .NET runtime packs. Review redistribution terms before publishing. No proprietary Altium SDK binaries in the release. The package builder refuses to proceed if the published .NET runtime packs cannot be resolved or their required notices are missing.
 
-## Required acceptance before public release
+## Reporting and limitations
 
-Run Rust tests, build against local AD SDK, verify binary manifest, test clean install, upgrade from existing dev manifest, uninstall, verify unrelated Altium files and per-user settings remain unchanged. Test account sign-in/sign-out/restart, confirm no password in command line, log or settings, search and import SamacSys SMD/THT, missing STEP behavior, SnapMagic IntLib, cancellation and unavailable providers. Inspect release package for unintended files; check unsigned installer status. These checks are not claimed as executed by source preparation alone.
+Use the repository's private reporting channel for suspected credential disclosure or unsafe import behavior. Include the version and a sanitized reproducer. Do not send passwords, raw authenticated traffic or private project data.
 
-Before release, test real Windows system proxy, Direct and Manual HTTP/SOCKS5 including a failed manual proxy, and both browser routing and retention of the dedicated browser login across mode changes. The new Rust loopback tests cover HTTP CONNECT, SOCKS5 remote DNS, direct connections and invalid proxy addresses; they are not Windows/WebView2 acceptance tests.
+The installer and importer are not security sandboxes. Only install trusted builds and import models from sources you trust. See the release checklist for required acceptance tests.

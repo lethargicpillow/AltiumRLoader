@@ -52,27 +52,63 @@ foreach($p in $packages){
     foreach($notice in $notices){New-Item -ItemType Directory -Path $folder -Force | Out-Null;Copy-Item -LiteralPath $notice.FullName -Destination $folder -Force}
 }
 [IO.File]::WriteAllText((Join-Path $licenses 'rust-dependencies.json'),(ConvertTo-Json -InputObject $inventory -Depth 4))
-$nugetRoot=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{Join-Path $env:USERPROFILE '.nuget\packages'}
-# Record .NET and WebView2 package notices from the exact resolved assets.
+# Collect notices for the actual published dependencies. Self-contained
+# runtime packs can appear in the published deps.json without being package
+# libraries in project.assets.json (e.g. .NET 8.0.24).
 $assets=Get-Content -LiteralPath (Join-Path $repo 'browser-probe\obj\project.assets.json') -Raw | ConvertFrom-Json
-$nugetInventory=@()
+$published=Get-Content -LiteralPath (Join-Path $dest 'AltiumRLoader.Workers\browser\BrowserProbe.deps.json') -Raw | ConvertFrom-Json
+$resolved=@{}
+$runtimePacks=@{}
 foreach($entry in $assets.libraries.PSObject.Properties){
-    if($entry.Value.type -ne 'package'){continue}
-    $rel=$entry.Value.path
-    $nugetInventory+=$entry.Name
+    if($entry.Value.type -eq 'package'){$resolved[$entry.Name]=$entry.Value.path}
+}
+foreach($entry in $published.libraries.PSObject.Properties){
+    if($entry.Name -match '^runtimepack\.(Microsoft\.(?:NETCore|WindowsDesktop)\.App\.Runtime\.win-x64)/([0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9.-]+)?)$'){
+        $id=$Matches[1]+'/'+$Matches[2]
+        $resolved[$id]=$id.ToLowerInvariant()
+        $runtimePacks[$id]=$true
+    }elseif($entry.Name -like 'runtimepack.*'){
+        throw "Unexpected runtime pack: $($entry.Name)"
+    }
+}
+foreach($framework in @('Microsoft.NETCore.App.Runtime.win-x64','Microsoft.WindowsDesktop.App.Runtime.win-x64')){
+    $matchesForFramework=@($runtimePacks.Keys | Where-Object {$_ -like "$framework/*"})
+    if($matchesForFramework.Count -ne 1){throw "Missing or ambiguous published runtime pack: $framework"}
+}
+$nugetInventory=@()
+foreach($id in ($resolved.Keys | Sort-Object)){
+    $relativePackage=$resolved[$id]
+    if($id -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' -or $relativePackage -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' -or ($relativePackage -split '/') -contains '..'){throw 'Invalid resolved NuGet package path.'}
     $source=$null
     foreach($folder in $assets.packageFolders.PSObject.Properties.Name){
-        $candidate=Join-Path $folder $rel
+        $candidate=Join-Path $folder $relativePackage
         if(Test-Path -LiteralPath $candidate -PathType Container){$source=$candidate;break}
     }
-    if(!$source){throw "NuGet dependency not found: $($entry.Name)"}
-    $target=Join-Path $licenses ('nuget-'+($entry.Name -replace '[^a-zA-Z0-9._-]','_'))
-    foreach($notice in Get-ChildItem -LiteralPath $source -Recurse -File | Where-Object {$_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|THIRD.?PARTY.?NOTICES|COPYRIGHT)([._-]|$)' -or $_.Extension -eq '.nuspec'}){
+    # The SDK can also resolve a runtime pack from its installed packs dir.
+    if(!$source -and $runtimePacks.ContainsKey($id)){
+        $dotnet=(Get-Command dotnet.exe -ErrorAction Stop).Source
+        $candidate=Join-Path (Join-Path (Split-Path $dotnet -Parent) 'packs') $id
+        if(Test-Path -LiteralPath $candidate -PathType Container){$source=$candidate}
+    }
+    if(!$source){throw "Resolved dependency not found: $id"}
+    $source=(Resolve-Path -LiteralPath $source).Path.TrimEnd('\')
+    $target=Join-Path $licenses ('nuget-'+($id -replace '[^a-zA-Z0-9._-]','_'))
+    $notices=@(Get-ChildItem -LiteralPath $source -Recurse -File | Where-Object {
+        $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|THIRD.?PARTY.?NOTICES|COPYRIGHT)([._-]|$)' -or $_.Extension -eq '.nuspec'
+    })
+    if($runtimePacks.ContainsKey($id)){
+        if(!($notices | Where-Object {$_.Name -match '^LICEN[CS]E([._-]|$)'}) -or
+           !($notices | Where-Object {$_.Name -match '^THIRD.?PARTY.?NOTICES([._-]|$)'})){
+            throw "Required runtime license/third-party notices missing: $id"
+        }
+    }
+    foreach($notice in $notices){
         $relative=$notice.FullName.Substring($source.Length+1)
         $to=Join-Path $target $relative
         New-Item -ItemType Directory -Path (Split-Path $to -Parent) -Force | Out-Null
         Copy-Item -LiteralPath $notice.FullName -Destination $to -Force
     }
+    $nugetInventory+=$id
 }
 [IO.File]::WriteAllText((Join-Path $licenses 'nuget-dependencies.json'),(ConvertTo-Json -InputObject $nugetInventory))
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {@{path=$_.FullName.Substring($payload.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})

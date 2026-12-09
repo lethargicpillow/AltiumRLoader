@@ -1,31 +1,45 @@
-# Release build (Windows x64)
+# Build and release
 
-Version 1.0.0. Run the developer build as your normal user, with Altium closed:
+Windows x64; Altium Designer 26.4.1.12. Run from the repository root with Altium closed.
 
-    git pull origin main
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\native-host\Build.ps1
+## Build and package
 
-Install Inno Setup 6.4+ separately from its official source if not already installed. No automatic download is performed. Then:
+```powershell
+git pull origin main
+powershell -NoProfile -ExecutionPolicy Bypass -File .\native-host\Build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\release\Package.ps1
+```
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\release\Package.ps1
+Rust/MSVC, .NET SDK and the installed Altium SDK are development prerequisites. Inno Setup 6.4+ is required for packaging; specify `-Iscc <full path>` if not detected. No automatic installer download is performed. `Build.ps1 -AltiumSystem <path>` selects another installed SDK location.
 
-Package.ps1 requires a matching build identity and clean tracked source tree. It produces a new directory under Downloads containing Setup.exe, a binary bundle ZIP, and SHA256SUMS.txt. The bundle requires no compilation. The bundled browser helper is self-contained; Microsoft WebView2 Runtime is an external prerequisite. No Altium SDK DLL is redistributed.
+The packager requires a clean tracked tree and matching build revision. It stages only compiled components, installation scripts, documentation, dependency lock/metadata and notices. It checks the ZIP entries against the staged files, builds Setup and writes SHA-256 sums in a new Downloads folder. No proprietary Altium DLL is distributed.
 
-## Installation test
+## Acceptance
 
-Verify checksums against the release. Close Altium and BrowserProbe. Run Setup on a test installation of AD 26.4.1.12. Confirm upgrade from the previous dev installation, launch Altium normally, check Help build identity, account settings, full SamacSys import and SnapMagic. Uninstall through Windows Apps and verify project files, credential vault, archive and profile remain unchanged. Reinstall and check again.
+- Run Rust tests and build against the installed SDK. On a suitable elevated Windows test machine run `native-host/tests/Deploy.Tests.ps1`.
+- Check the exact release files, manifest, embedded build identity and dependency notices, including self-contained .NET runtime packs. Confirm no user data or Altium SDK binaries are included.
+- Install/upgrade with Setup, check Help/build revision, then verify clean uninstall and reinstall. Ensure unrelated Altium files, per-user account, archive and projects remain unchanged.
+- Verify account sign-in, online Check, sign-out and persistence; no secrets in argv, settings or logs.
+- Test System, Direct and Manual HTTP/SOCKS5 including failed proxy; verify actual browser routing and retention of login. The connection test checks public SamacSys access, not all providers.
+- Import SamacSys SMD/THT, missing/declared STEP, layer/coordinate correctness and cold PCB-server initialization; place and run ECO. Test SnapMagic IntLib, unavailable providers, cancellation and repeated archive acquisition.
 
-Manual binary bundle: extract to a trusted directory, then run in elevated Windows PowerShell:
+The native host runs inside Altium. Tests and build alone are not runtime acceptance. A failed upgrade after removal may require reinstalling a previously trusted bundle; there is no transactional rollback.
 
-    .\Install.ps1 -Action Install -AltiumSystem 'C:\Program Files\Altium\AD24\System'
-    .\Install.ps1 -Action Remove -AltiumSystem 'C:\Program Files\Altium\AD24\System'
+## Binary bundle
 
-The manual installer refuses modified/foreign files rather than deleting them. A failed upgrade after removal may require reinstalling a previously trusted bundle; there is no transactional rollback in 1.0.
+Extract to a trusted directory and run from elevated Windows PowerShell:
 
-## Publication
+```powershell
+.\Install.ps1 -Action Install -AltiumSystem 'C:\Program Files\Altium\AD24\System'
+.\Install.ps1 -Action Remove -AltiumSystem 'C:\Program Files\Altium\AD24\System'
+```
 
-Only create tag v1.0.0 and publish the release after successful local build, dependency-license review and install/uninstall acceptance. Upload Setup.exe, bundle ZIP and SHA256SUMS.txt. Do not upload user profiles, logs, project files or SDK assemblies. The release installer is unsigned unless separately signed; do not describe it as signed.
+Use Windows Apps to uninstall a Setup installation instead. Removal refuses changed or foreign installation files. User data is preserved.
 
-### Network acceptance
+## Historical development installations
 
-Verify Settings / Network in System, Direct and Manual modes. Test connection checks a public SamacSys preview, not account validity or SnapMagic browser routing. Verify real proxy traffic, failure without direct fallback in Manual, and browser login retention. PAC/WPAD and integrated proxy authentication are not guaranteed by the Rust client.
+The experimental Native Probe and old AltiumLL menu cleanup utility are no longer maintained in this tree. If needed, use their original scripts from [745d6c4](https://github.com/lethargicpillow/AltiumRLoader/tree/745d6c4ab50aa74c655c5a90988b39a1e7105dc8) and the original matching probe build. The current installer does not silently remove them or change DXP.RCS.
+
+## Publish
+
+After acceptance, create the release tag at the exact embedded build revision. Attach only Setup.exe, bundle.zip and SHA256SUMS.txt. Do not upload the staging directory, credentials, profiles, logs, project files or SDK assemblies. The installer is unsigned unless separately Authenticode-signed. Do not publish a release as binary-ready before its binary assets are present.

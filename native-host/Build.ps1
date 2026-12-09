@@ -10,7 +10,7 @@ $revision = $revision.Trim()
 Write-Host "Building source: $revision"
 
 # Parse all deployment scripts before starting compilation.
-foreach ($script in @('Build.ps1','Deploy.ps1','Update.ps1','Verify.ps1')) {
+foreach ($script in @('Build.ps1','Deploy.ps1','Update.ps1','Verify.ps1','..\release\Install.ps1','..\release\Package.ps1','tests\Deploy.Tests.ps1')) {
     $tokens = $null
     $errors = $null
     $null = [System.Management.Automation.Language.Parser]::ParseFile(

@@ -1,34 +1,82 @@
-# AltiumRLoader 1.0
+# AltiumRLoader
 
-Native ECAD library loader for Altium Designer. Rust core and C# SDK host.
+Native ECAD library loader for Altium Designer. Rust handles catalog access and CB parsing; a C# host uses Altium's native SDK to create and place components.
 
-## Compatibility
+## Features
 
-Windows x64, Altium Designer 26.4.1.12 (the tested SDK/host version). Other Altium versions are not certified. The bundled SnapMagic browser helper is self-contained .NET 8; it requires Microsoft's WebView2 Runtime. Altium's own SDK assemblies are never redistributed.
+| Provider | Catalog search | Previews | Import |
+| --- | --- | --- | --- |
+| SamacSys / ComponentSearchEngine | Yes | Symbol, footprint, 3D when available | Native SchLib + PcbLib; embedded STEP when declared |
+| SnapMagic | Yes | When supplied | Altium IntLib via the dedicated browser |
+| EasyEDA / LCSC | Yes | Not supported | Not supported |
 
-## Installation
+Source models downloaded from SamacSys are stored in a configurable, content-addressed archive. Generated libraries are attached to the active PCB project. Repeated acquisition of identical source data avoids duplicate archive entries. Offline catalog search is not implemented.
 
-Download the binary Setup.exe and SHA256SUMS.txt from the release. Verify the SHA-256 before running. Close Altium and the browser helper. Run Setup and select the Altium installation folder under Program Files (not the System subfolder). The installer requires administrative permission only for installation/removal. Start Altium normally and open Panels > AltiumRLoader. The portable binary bundle includes Install.ps1 for manual installation/removal without Git, Cargo, .NET SDK or compilation. See RELEASE.md.
+## Requirements
 
-## Usage
+- Windows x64.
+- Altium Designer **26.4.1.12**. The release installer enforces this version; other versions are not certified.
+- Microsoft WebView2 Runtime for SnapMagic.
+- A SamacSys account for its authenticated services.
 
-- **Settings:** sign in to SamacSys, choose appearance, network routing and permanent archive folder. System proxy is the default; Direct bypasses application proxies; Manual accepts `http://host:port` or `socks5://host:port` without embedded credentials. Save applies to new requests and browser sessions. Test connection uses a public SamacSys preview without account credentials. Rust system mode supports static Windows/environment proxies; full PAC/WPAD and integrated proxy authentication are not guaranteed.
-- **Components:** activate a saved SchDoc in a PCB project, search, select a component, inspect previews, click Add to design and place the symbol. Run ECO and verify pin mapping, PCB layers and STEP alignment before saving.
-- **SamacSys:** primary provider. CB is interpreted by a typed Rust parser; the Altium SDK creates project-owned SchLib/PcbLib and embeds declared STEP. Source artifacts are retained by content hash.
-- **SnapMagic:** reserve provider. Download Altium IntLib using the dedicated browser; then Add to design. Other download formats are not supported. Missing STEP and damaged supplier previews are not repaired.
-- **EasyEDA/LCSC:** search only.
-- **Help:** offline usage instructions, build identity and access to the log.
+The binary release includes the Rust worker, native host and self-contained .NET browser helper. Git, Cargo, a .NET SDK and compilation are not required to install it.
 
-Offline catalog search, broader provider conversion, and support for other AD versions are not part of 1.0.
+## Install
 
-## Security and privacy
+1. Download `AltiumRLoader-1.0.0-Setup.exe` and `SHA256SUMS.txt` from [Releases](https://github.com/lethargicpillow/AltiumRLoader/releases).
+2. Compare the SHA-256 hash of Setup with the published checksum.
+3. Close Altium and the SnapMagic browser helper. Run Setup and choose the Altium folder containing `X2.exe` (not its `System` subfolder).
+4. Start Altium normally and open **Panels → AltiumRLoader**.
 
-SamacSys credentials are kept in Windows Credential Manager, passed to the Rust worker via a private stdin pipe on login, never in arguments or settings files. The browser uses its own persistent WebView2 profile and password manager. Sign out or Forget sign-in removes the respective stored data. Uninstall preserves settings, credentials, browser profile, captures, archive and project libraries. See SECURITY.md for scope and residual risks.
+Alternatively, extract the binary bundle ZIP and run its `Install.ps1` from elevated Windows PowerShell, specifying the installed `System` directory:
 
-## Developer build
+```powershell
+.\Install.ps1 -Action Install -AltiumSystem 'C:\Program Files\Altium\AD24\System'
+```
+
+The example installation path is not a requirement; choose the path of your installation. Remove a Setup installation through Windows Apps, or a manual installation using the same script with `-Action Remove`. Do not mix the two removal methods. The installer is unsigned.
+
+## Use
+
+**SamacSys:** Sign in through Settings. Activate a saved SchDoc in a PCB project, search for a part, select a result and click **Add to design**. Place the symbol, run ECO and inspect the resulting footprint and STEP alignment before saving.
+
+**SnapMagic:** Select a result, click **Download**, and select Altium IntLib in the dedicated browser. Once capture completes, click **Add to design**. Other download formats are not imported. Missing STEP files and damaged provider previews are not repaired.
+
+**EasyEDA / LCSC:** Search only.
+
+Click any available preview to enlarge it. Help contains usage instructions, build identity and access to the diagnostic log.
+
+## Settings
+
+| Setting | Purpose |
+| --- | --- |
+| Appearance | Dark, Light or System |
+| SamacSys account | Sign in and remember, sign out, or check authentication against SamacSys |
+| Network: System | Default. Static Windows/environment proxy discovery in Rust; normal Windows proxy handling in WebView2 |
+| Network: Direct | Bypass application proxies |
+| Network: Manual | `http://host:port` or `socks5://host:port`; no credentials in the proxy URL |
+| Test connection | Check a public SamacSys resource without account credentials |
+| SamacSys archive | Choose or open the source archive |
+
+Save network changes before using them. They apply to new requests and browser sessions. Full PAC/WPAD and integrated proxy authentication are not guaranteed in Rust. System VPN/TUN routing is independent of these settings.
+
+Local application state is kept in `%LOCALAPPDATA%\AltiumRLoader`. The default archive is its `Archive` subfolder; generated libraries are under `Libraries\AltiumRLoader` in the project directory. SamacSys credentials are in Windows Credential Manager; SnapMagic uses a dedicated WebView2 profile. Uninstall preserves this user data and project libraries. See [SECURITY.md](SECURITY.md).
+
+## Build from source
+
+Requires Windows, Rust with the MSVC toolchain, .NET SDK and the actual Altium SDK assemblies installed with the supported version.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\native-host\Build.ps1
 ```
 
-Requires Rust, .NET SDK and the actual installed Altium SDK. Historical probe directories are retained for development only; they are excluded from the release payload.
+Use `-AltiumSystem` if Altium is installed elsewhere. The build runs Rust tests and compiles the browser and host. For packaging, install Inno Setup 6.4 or newer and follow the release guide (`release/RELEASE.md` in source; `RELEASE.md` in the binary bundle).
+
+Source layout:
+
+- `core/` — Rust providers, parser, credential vault, network routing and tests.
+- `native-host/` — Altium SDK adapter, panel, build and deployment scripts.
+- `browser-probe/` — production SnapMagic browser helper (historical directory/executable name).
+- `release/` — binary packaging, installer and release procedure.
+
+Binaries, caches, downloaded models, SDK assemblies and user data do not belong in the source repository.

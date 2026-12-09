@@ -16,13 +16,10 @@ foreach($file in @('host\AltiumRLoader.Native.dll','AltiumRLoader.ins','AltiumRL
     if(!(Test-Path -LiteralPath (Join-Path $out $file) -PathType Leaf)){throw "Build missing: $file"}
 }
 if((Get-FileHash -LiteralPath (Join-Path $out 'host\AltiumRLoader.Native.dll')).Hash -ne $identity.sha256){throw 'Build DLL hash mismatch.'}
-# Native Probe was deliberately kept as a control until the host was confirmed.
-# Use its original verified remover; do not delete arbitrary DLLs or user profiles.
+# Historical development probe is no longer part of this source tree.
+# Never delete unverified files from a previous installation.
 if((Test-Path -LiteralPath (Join-Path $AltiumSystem 'AltiumLL.NativeProbe.dll')) -or (Test-Path -LiteralPath (Join-Path $AltiumSystem 'AltiumLLNativeProbe.ins'))){
-    & (Join-Path $repo 'native-probe\Deploy.ps1') -Action Remove -AltiumSystem $AltiumSystem
-    foreach($name in @('AltiumLL.NativeProbe.dll','AltiumLLNativeProbe.ins')){
-        if(Test-Path -LiteralPath (Join-Path $AltiumSystem $name)){throw "Native Probe removal incomplete: $name"}
-    }
+    throw 'Remove the historical Native Probe with its original verified remover before updating.'
 }
 $existing=@('AltiumRLoader.Native.dll','AltiumRLoader.ins','AltiumRLoader.Workers') | Where-Object {Test-Path -LiteralPath (Join-Path $AltiumSystem $_)}
 if($existing){
