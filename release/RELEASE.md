@@ -43,3 +43,5 @@ The experimental Native Probe and old AltiumLL menu cleanup utility are no longe
 ## Publish
 
 After acceptance, create the release tag at the exact embedded build revision. Attach only Setup.exe, bundle.zip and SHA256SUMS.txt. Do not upload the staging directory, credentials, profiles, logs, project files or SDK assemblies. The installer is unsigned unless separately Authenticode-signed. Do not publish a release as binary-ready before its binary assets are present.
+
+The browser helper is pinned to .NET 8.0.34. Packaging requires the exact published runtime packs and their respective notices; the WindowsDesktop pack does not require a separate THIRD-PARTY-NOTICES file. .NET 8 is out of support; review this limitation and the applicable Microsoft redistribution terms before publication.

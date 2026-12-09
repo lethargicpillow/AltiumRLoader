@@ -14,10 +14,12 @@
 - No credentials, profiles, captured components or project data in binary/source packages. No signing key is supplied: installer is unsigned unless separately Authenticode-signed. SHA-256 detects corruption against a trusted checksum; it is not publisher authentication.
 - WebView2 Runtime must be installed; it is not silently downloaded or installed by Setup.
 - User archives and project libraries remain on uninstall. Explicit account/profile removal is a separate user action.
-- Supply chain: include the resolved Cargo.lock, dependency metadata and notices for Rust crates, WebView2 and both self-contained .NET runtime packs. Review redistribution terms before publishing. No proprietary Altium SDK binaries in the release. The package builder refuses to proceed if the published .NET runtime packs cannot be resolved or their required notices are missing.
+- Supply chain: include the resolved Cargo.lock, dependency metadata and notices for Rust crates, WebView2 and both self-contained .NET runtime packs. Review redistribution terms before publishing. No proprietary Altium SDK binaries in the release. The package builder requires the published 8.0.34 runtime packs, a license for each, and the .NET Core third-party notices. All available package notices are preserved, together with references to Microsoft's Windows distribution licensing terms. A separate WindowsDesktop third-party notices file is not required when the package does not supply one.
 
 ## Reporting and limitations
 
 Use the repository's private reporting channel for suspected credential disclosure or unsafe import behavior. Include the version and a sanitized reproducer. Do not send passwords, raw authenticated traffic or private project data.
 
 The installer and importer are not security sandboxes. Only install trusted builds and import models from sources you trust. See the release checklist for required acceptance tests.
+
+The self-contained browser helper uses .NET 8.0.34, the final servicing release of .NET 8. Microsoft support ended on 2026-11-10. This is a compatibility constraint, not a guarantee of security. Move the independently hosted browser helper to a supported .NET LTS in a subsequent tested update; Altium's embedded CLR is outside the plugin's control.

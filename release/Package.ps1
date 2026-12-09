@@ -74,6 +74,7 @@ foreach($entry in $published.libraries.PSObject.Properties){
 foreach($framework in @('Microsoft.NETCore.App.Runtime.win-x64','Microsoft.WindowsDesktop.App.Runtime.win-x64')){
     $matchesForFramework=@($runtimePacks.Keys | Where-Object {$_ -like "$framework/*"})
     if($matchesForFramework.Count -ne 1){throw "Missing or ambiguous published runtime pack: $framework"}
+    if($matchesForFramework[0] -ne "$framework/8.0.34"){throw "Unexpected browser runtime version: $($matchesForFramework[0]); expected 8.0.34"}
 }
 $nugetInventory=@()
 foreach($id in ($resolved.Keys | Sort-Object)){
@@ -97,9 +98,16 @@ foreach($id in ($resolved.Keys | Sort-Object)){
         $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|THIRD.?PARTY.?NOTICES|COPYRIGHT)([._-]|$)' -or $_.Extension -eq '.nuspec'
     })
     if($runtimePacks.ContainsKey($id)){
-        if(!($notices | Where-Object {$_.Name -match '^LICEN[CS]E([._-]|$)'}) -or
+        # Both runtime packs ship a license. Only NETCore ships a separate
+        # THIRD-PARTY-NOTICES file; WindowsDesktop ships LICENSE and nuspec.
+        # Preserve every supplied notice for both, without requiring an
+        # invented file in the WindowsDesktop package.
+        if(!($notices | Where-Object {$_.Name -match '^LICEN[CS]E([._-]|$)'})){
+            throw "Required runtime license missing: $id"
+        }
+        if($id -like 'Microsoft.NETCore.App.Runtime.win-x64/*' -and
            !($notices | Where-Object {$_.Name -match '^THIRD.?PARTY.?NOTICES([._-]|$)'})){
-            throw "Required runtime license/third-party notices missing: $id"
+            throw "Required .NET Core third-party notices missing: $id"
         }
     }
     foreach($notice in $notices){
@@ -111,6 +119,26 @@ foreach($id in ($resolved.Keys | Sort-Object)){
     $nugetInventory+=$id
 }
 [IO.File]::WriteAllText((Join-Path $licenses 'nuget-dependencies.json'),(ConvertTo-Json -InputObject $nugetInventory))
+# Windows .NET product distributions include files with additional
+# Microsoft license terms; do not describe the entire runtime as MIT.
+$runtimeInfo=@'
+The browser helper contains Microsoft .NET runtime packs. Their original
+LICENSE files, supplied third-party notices and available nuspec metadata
+are preserved in the adjacent directories. WindowsDesktop does not
+necessarily ship a separate third-party notice file.
+
+Microsoft's licensing information for Windows product distributions:
+https://github.com/dotnet/core/blob/main/license-information.md
+https://github.com/dotnet/core/blob/main/license-information-windows.md
+https://dotnet.microsoft.com/en-us/dotnet_library_license.htm
+https://learn.microsoft.com/en-us/legal/windows-sdk/license
+
+The links supplement, not replace, the upstream notices and applicable
+redistribution terms. .NET 8 reached end of support on 2026-11-10.
+The helper uses the final 8.0.34 servicing release for compatibility;
+it is not a currently supported runtime.
+'@
+[IO.File]::WriteAllText((Join-Path $licenses 'DOTNET-LICENSING.txt'),$runtimeInfo)
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {@{path=$_.FullName.Substring($payload.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
 [IO.File]::WriteAllText((Join-Path $payload 'payload-manifest.json'),(ConvertTo-Json -InputObject $entries -Depth 3))
 $bundle=Join-Path $root 'AltiumRLoader-1.0.0-bundle.zip'
