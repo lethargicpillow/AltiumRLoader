@@ -1,3 +1,5 @@
+// Copyright (C) 2026 lethargicpillow and AltiumRLoader contributors.
+// GPL-3.0-only; additional permission under GPLv3 section 7: see LICENSE-NOTICE.md.
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;

@@ -22,7 +22,7 @@ $payload=Join-Path $stage 'payload'
 $dest=Join-Path $payload 'build'
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
 foreach($name in @('Deploy.ps1')){Copy-Item -LiteralPath (Join-Path $repo "native-host\$name") -Destination $payload}
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.ps1'),(Join-Path $repo 'README.md'),(Join-Path $repo 'SECURITY.md'),(Join-Path $PSScriptRoot 'RELEASE.md') -Destination $payload
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install.ps1'),(Join-Path $repo 'README.md'),(Join-Path $repo 'SECURITY.md'),(Join-Path $repo 'LICENSE'),(Join-Path $repo 'LICENSE-NOTICE.md'),(Join-Path $PSScriptRoot 'RELEASE.md') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Setup.iss') -Destination $stage
 foreach($name in @('AltiumRLoader.ins','build-identity.json')){Copy-Item -LiteralPath (Join-Path $build $name) -Destination $dest}
 New-Item -ItemType Directory -Path (Join-Path $dest 'host') | Out-Null
@@ -139,6 +139,9 @@ The helper uses the final 8.0.34 servicing release for compatibility;
 it is not a currently supported runtime.
 '@
 [IO.File]::WriteAllText((Join-Path $licenses 'DOTNET-LICENSING.txt'),$runtimeInfo)
+# Record the exact corresponding source location for binary recipients.
+$sourceText="Corresponding source (GPLv3 with additional permission):`r`nhttps://github.com/lethargicpillow/AltiumRLoader/tree/$head`r`nThe resolved Rust dependency lockfile is included in THIRD-PARTY\Cargo.lock.`r`nSee LICENSE and LICENSE-NOTICE.md for the project's license."
+[IO.File]::WriteAllText((Join-Path $payload 'SOURCE.txt'),$sourceText)
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {@{path=$_.FullName.Substring($payload.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
 [IO.File]::WriteAllText((Join-Path $payload 'payload-manifest.json'),(ConvertTo-Json -InputObject $entries -Depth 3))
 $bundle=Join-Path $root 'AltiumRLoader-1.0.0-bundle.zip'

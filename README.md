@@ -80,3 +80,9 @@ Source layout:
 - `release/` — binary packaging, installer and release procedure.
 
 Binaries, caches, downloaded models, SDK assemblies and user data do not belong in the source repository.
+
+## License
+
+AltiumRLoader's original source code is licensed under the [GNU GPL v3](LICENSE) (GPL-3.0-only), with an [additional linking permission](LICENSE-NOTICE.md) for Altium Designer, its SDK and the required Microsoft runtime components. Personal and commercial use, modification, and redistribution are permitted under these terms. Distributed covered modifications must remain available under GPLv3. Third-party dependencies and supplier content retain their own licenses.
+
+The project was informed by the earlier [Altium Library Loader](https://github.com/lethargicpillow/Altium-Library-Loader). AltiumRLoader is a separate native implementation.

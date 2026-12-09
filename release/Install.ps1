@@ -38,7 +38,7 @@ try {
         foreach($entry in $entries){
             if($entry.path -isnot [string] -or $entry.sha256 -isnot [string] -or $entry.sha256 -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Invalid payload entry.'}
             $rel=$entry.path
-            if($rel -notmatch '^(build\\|Deploy\.ps1$|Install\.ps1$|README\.md$|SECURITY\.md$|RELEASE\.md$|THIRD-PARTY\\)' -or $rel.Contains(':') -or $rel.Contains('/') -or ($rel -split '\\' | Where-Object {$_ -in @('','..','.') -or $_.EndsWith('.') -or $_.EndsWith(' ')})){throw 'Invalid payload path.'}
+            if($rel -notmatch '^(build\\|Deploy\.ps1$|Install\.ps1$|README\.md$|SECURITY\.md$|RELEASE\.md$|LICENSE$|LICENSE-NOTICE\.md$|SOURCE\.txt$|THIRD-PARTY\\)' -or $rel.Contains(':') -or $rel.Contains('/') -or ($rel -split '\\' | Where-Object {$_ -in @('','..','.') -or $_.EndsWith('.') -or $_.EndsWith(' ')})){throw 'Invalid payload path.'}
             $file=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot $rel))
             if(!$file.StartsWith($PSScriptRoot.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or $seen.ContainsKey($file)){throw 'Invalid payload path.'}
             Assert-Safe $file
