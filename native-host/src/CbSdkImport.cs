@@ -210,10 +210,24 @@ namespace AltiumRLoaderHost
                     throw new InvalidDataException("Invalid STEP signature.");
             }
 
-            // Do not assign new-SDK DXP globals using the older host interface.
-            // If servers are unavailable, fail before creating output.
-            var pcb=Need(Pcb.GlobalVars.PCBServer,"PCB server (open a disposable PCB document first)");
-            var sch=Need(Sch.GlobalVars.SchServer,"SCH server (open a disposable schematic first)");
+            // Start the registered editor modules through the existing DXP
+            // host API when needed. Do not create temporary documents, change
+            // the active editor explicitly, or stop modules used by Altium.
+            // Validate the actual new-SDK interfaces after starting the module.
+            var pcb=Pcb.GlobalVars.PCBServer;
+            if(pcb==null){
+                var client=Need(global::DXP.GlobalVars.Client,"DXP client");
+                bool started=client.StartServer("PCB");
+                Trace.Write("PCB server start result: "+started);
+                pcb=Need(Pcb.GlobalVars.PCBServer,"PCB server after StartServer");
+            }
+            var sch=Sch.GlobalVars.SchServer;
+            if(sch==null){
+                var client=Need(global::DXP.GlobalVars.Client,"DXP client");
+                bool started=client.StartServer("SCH");
+                Trace.Write("SCH server start result: "+started);
+                sch=Need(Sch.GlobalVars.SchServer,"SCH server after StartServer");
+            }
             string dir=destination??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads",
                 "AltiumRLoader-CB-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
             if(Directory.Exists(dir))throw new IOException("Library output directory already exists.");
