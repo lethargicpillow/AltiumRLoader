@@ -193,6 +193,13 @@ namespace AltiumRLoaderHost
             string mapping=string.Join(",",pairStrings);
             Text(fp,"description"); Text(sym,"description"); Text(sym,"designator",true);
 
+            // The archive remains the original provider data. Normalize only
+            // the SDK input after full source validation; both pre-save and
+            // reopened checks must use the exact same effective geometry.
+            int sourcePrimitiveCount=fpItems.GetArrayLength();
+            fp=NormalizeRedundantTracks(fp);
+            fpItems=fp.GetProperty("primitives");
+
             var step=fp.GetProperty("step");
             bool declared=step.ValueKind!=JsonValueKind.Null;
             bool useStep=declared && File.Exists(stepSource);
@@ -242,7 +249,7 @@ namespace AltiumRLoaderHost
                 BuildSch(sch,sym,symbolName,fpName,pcbPath,mapping,schPath);
                 VerifySaved(pcb,sch,pcbPath,schPath,fpName,symbolName,pads,fp,useStep);
                 string report="Created and reopened "+symbolName+" / "+fpName+
-                    "\r\nPCB primitives requested: "+fpItems.GetArrayLength()+
+                    "\r\nPCB primitives: source="+sourcePrimitiveCount+", effective="+fpItems.GetArrayLength()+
                     "\r\nSymbol primitives requested: "+symItems.GetArrayLength()+
                     "\r\nPad names, coordinates and layers verified: "+pads.Count+
                     "\r\nSTEP: "+(useStep?"embedded, pose verified after reopen":declared?"declared, file absent (2D only)":"not declared")+
@@ -256,6 +263,77 @@ namespace AltiumRLoaderHost
                 Trace.Write("CB SDK test incomplete: "+dir);
                 throw;
             }
+        }
+
+        // A zero-length round-ended track is a disk. Altium can discard it
+        // on insertion. It is safe to omit only if the disk is already
+        // covered by a retained stroke on the same layer, in SDK coordinates.
+        // For arcs restrict the witness to cardinal endpoints: no approximate
+        // angular or positional tolerance and no deletion of standalone dots.
+        private static JsonElement NormalizeRedundantTracks(JsonElement fp)
+        {
+            var items=fp.GetProperty("primitives");
+            var endpoints=new Dictionary<(string Layer,long X,long Y),int>();
+            var effective=new List<JsonElement>();
+            void Witness(string layer,long x,long y,int width){
+                if(width<=0)return;
+                var key=(layer,x,y);
+                if(!endpoints.TryGetValue(key,out int previous)||width>previous)endpoints[key]=width;
+            }
+            (int X,int Y) Point(JsonElement p,string field){
+                var xy=Vector(p,field,2,2000);
+                return (Mm(xy[0]),Mm(xy[1]));
+            }
+            void ArcEndpoint(string layer,long x,long y,int radius,int width,double angle){
+                double a=Math.IEEERemainder(angle,360.0);
+                if(a==0)Witness(layer,x+radius,y,width);
+                else if(a==90)Witness(layer,x,y+radius,width);
+                else if(a==-90)Witness(layer,x,y-radius,width);
+                else if(Math.Abs(a)==180)Witness(layer,x-radius,y,width);
+            }
+            foreach(var p in items.EnumerateArray()){
+                string kind=Text(p,"kind");
+                if(kind=="line"){
+                    var a=Point(p,"from_mm");var b=Point(p,"to_mm");
+                    if(a==b)continue; // a discarded dot cannot witness another dot
+                    string layer=Text(p,"layer");int width=Mm(Number(p,"width_mm",2000,true));
+                    Witness(layer,a.X,a.Y,width);Witness(layer,b.X,b.Y,width);
+                }else if(kind=="arc"||kind=="circle"){
+                    string layer=Text(p,"layer");var center=Point(p,"center_mm");
+                    int radius=Mm(Number(p,"radius_mm",2000,true)),width=Mm(Number(p,"width_mm",2000,true));
+                    if(radius<=0||width<=0)continue;
+                    if(kind=="circle"){
+                        foreach(double a in new[]{0.0,90.0,180.0,270.0})ArcEndpoint(layer,center.X,center.Y,radius,width,a);
+                    }else{
+                        double start=Number(p,"start_deg",360000),end=Number(p,"end_deg",360000);
+                        if(start==end)continue;
+                        ArcEndpoint(layer,center.X,center.Y,radius,width,start);
+                        ArcEndpoint(layer,center.X,center.Y,radius,width,end);
+                    }
+                }
+            }
+            int removed=0;
+            foreach(var p in items.EnumerateArray()){
+                if(Text(p,"kind")=="line"){
+                    var a=Point(p,"from_mm");var b=Point(p,"to_mm");
+                    if(a==b){
+                        string layer=Text(p,"layer");
+                        int width=Mm(Number(p,"width_mm",2000,true));
+                        if(width<=0||!endpoints.TryGetValue((layer,a.X,a.Y),out int coverage)||coverage<width)
+                            throw new InvalidDataException("Standalone zero-length PCB track on "+layer+" at "+a.X+","+a.Y+"; cannot preserve it as a native track.");
+                        Trace.Write("Redundant zero-length PCB track omitted: "+layer+"; XY="+a.X+","+a.Y+"; width="+width+"; covering stroke width="+coverage);
+                        removed++;
+                        continue;
+                    }
+                }
+                effective.Add(p);
+            }
+            if(removed==0)return fp;
+            var normalized=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
+            foreach(var field in fp.EnumerateObject())normalized.Add(field.Name,field.Value);
+            normalized["primitives"]=JsonSerializer.SerializeToElement(effective);
+            Trace.Write("PCB primitive normalization: source="+items.GetArrayLength()+"; effective="+effective.Count+"; redundant tracks="+removed);
+            return JsonSerializer.SerializeToElement(normalized);
         }
 
         private static void BuildPcb(Pcb.IPCB_ServerInterface server,JsonElement fp,string name,string path,string stepPath)
