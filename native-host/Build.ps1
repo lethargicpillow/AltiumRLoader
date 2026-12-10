@@ -25,6 +25,8 @@ $workers = Join-Path $out 'AltiumRLoader.Workers'
 New-Item -ItemType Directory -Path $workers -Force | Out-Null
 Push-Location $repo
 try {
+    & dotnet run --project (Join-Path $PSScriptRoot 'tests\SymbolIdentity.Tests\SymbolIdentity.Tests.csproj') -c Release
+    if ($LASTEXITCODE -ne 0) { throw 'SamacSys symbol identity tests failed.' }
     & cargo test --workspace
     if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
     & cargo build --release --workspace

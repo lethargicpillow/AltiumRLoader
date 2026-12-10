@@ -5,6 +5,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Exercise SamacSys symbol identity checks
+        run: dotnet run --project native-host/tests/SymbolIdentity.Tests/SymbolIdentity.Tests.csproj -c Release
       - name: Parse scripts with Windows PowerShell
         shell: powershell
         run: |

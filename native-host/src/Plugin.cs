@@ -1062,12 +1062,12 @@ namespace AltiumRLoaderHost
                 if(Str(entry,"source")!=digest||Str(entry,"revision")!=revision||Str(entry,"pcb")!=Hash(pcbPath)||Str(entry,"sch")!=Hash(schPath))
                     throw new InvalidDataException("Project library changed; no overwrite performed.");
                 symbol=Str(entry,"symbol");
-                if(!CbSdkImport.MatchesSamacSymbol(symbol,hit.Mpn))throw new InvalidDataException("Saved symbol mismatch.");
+                if(!CbSdkImport.MatchesSamacSymbol(symbol,hit.Mpn))throw new InvalidDataException($"Saved symbol mismatch: expected={hit.Mpn}; received={symbol}; PartID={hit.Id}");
             }else{
                 Report("SamacSys: creating native SchLib / PcbLib...");
                 cancel.Enabled=false;placing=true;
                 try{
-                    symbol=CbSdkImport.ImportForProject(Path.Combine(archived,"model.json"),destination,stem,hit.Mpn);
+                    symbol=CbSdkImport.ImportForProject(Path.Combine(archived,"model.json"),destination,stem,hit.Mpn,hit.Id);
                     File.WriteAllText(manifest,JsonSerializer.Serialize(new{source=digest,revision,pcb=Hash(pcbPath),sch=Hash(schPath),symbol}));
                 }finally{placing=false;}
             }

@@ -18,7 +18,7 @@ namespace AltiumRLoaderHost
     // Offline acceptance gate. Never changes the active schematic, project
     // or an existing library. Only consumes JSON produced by cb-inspect.
     // SDK interface signatures were checked against AD 26.4.1.12 metadata.
-    internal static class CbSdkImport
+    internal static partial class CbSdkImport
     {
         private const int JsonLimit = 32 * 1024 * 1024;
         private const int StepLimit = 64 * 1024 * 1024;
@@ -102,14 +102,7 @@ namespace AltiumRLoaderHost
         private static Sch.ISch_BasicContainer NewSch(Sch.ISch_ServerInterface server,Sch.TObjectId id) =>
             Need(Sch.ISch_ServerInterfaceHelper.SchObjectFactory(server,id,Sch.TObjectCreationMode.eCreate_Default),"schematic primitive "+id);
 
-        internal static bool MatchesSamacSymbol(string symbol,string mpn)
-        {
-            if(string.IsNullOrWhiteSpace(symbol)||string.IsNullOrWhiteSpace(mpn))return false;
-            return string.Equals(symbol,mpn,StringComparison.OrdinalIgnoreCase)||
-                string.Equals(symbol,mpn.Replace('(','_').Replace(')','_'),StringComparison.OrdinalIgnoreCase);
-        }
-
-        internal static string ImportForProject(string source,string destination,string stem,string expectedMpn)
+        internal static string ImportForProject(string source,string destination,string stem,string expectedMpn,string partId)
         {
             using var stream=File.OpenRead(source);
             if(stream.Length<=0||stream.Length>JsonLimit)throw new InvalidDataException("CB JSON size outside limits.");
@@ -118,7 +111,7 @@ namespace AltiumRLoaderHost
             var model=document.RootElement;
             string symbol=Text(model.GetProperty("symbol"),"name",true);
             if(!MatchesSamacSymbol(symbol,expectedMpn))
-                throw new InvalidDataException("CB symbol reference differs from selected MPN: "+symbol);
+                throw new InvalidDataException($"CB symbol reference differs from selected MPN: expected={expectedMpn}; received={symbol}; PartID={partId}");
             if(symbol.IndexOfAny(new[]{'|','=','\r','\n'})>=0)
                 throw new InvalidDataException("Invalid placement reference.");
             Import(model,Path.Combine(Path.GetDirectoryName(source),"model.step"),destination,stem);
