@@ -1,4 +1,5 @@
 #define AppVersion "1.0.1"
+#include "PayloadId.iss"
 [Setup]
 AppId=AltiumRLoader
 AppName=AltiumRLoader
@@ -16,8 +17,11 @@ WizardStyle=modern
 UninstallDisplayName=AltiumRLoader
 CloseApplications=no
 RestartApplications=no
+SetupLogging=yes
+UninstallLogging=yes
 [Files]
-Source: "payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Different payload manifests never share a build directory.
+Source: "payload\*"; DestDir: "{app}\payload-{#PayloadId}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Code]
 var
   TargetPage: TInputDirWizardPage;
@@ -83,21 +87,27 @@ end;
 function RunDeploy(const Action, Target: String): Boolean;
 var
   Code: Integer;
-  Params: String;
+  Params, PayloadDir: String;
 begin
+  PayloadDir := ExpandConstant('{app}\payload-{#PayloadId}');
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-    ExpandConstant('{app}\Install.ps1') + '" -Action ' + Action +
+    AddBackslash(PayloadDir) + 'Install.ps1" -Action ' + Action +
     ' -AltiumSystem "' + AddBackslash(Target) + 'System"';
-  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    Params, ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, Code);
-  if Result then Result := Code = 0;
+  Log('Deploy payload: ' + PayloadDir);
+  Result := ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Params, PayloadDir, SW_HIDE, ewWaitUntilTerminated, Code, nil);
+  if Result then begin
+    Log('Deploy exit code: ' + IntToStr(Code));
+    Result := Code = 0;
+  end else
+    Log('Deploy could not start or capture output; error: ' + IntToStr(Code));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
     if not RunDeploy('Install', TargetPage.Values[0]) then
-      RaiseException('AltiumRLoader installation failed. Check the PowerShell error and close Altium before retrying.');
+      RaiseException('AltiumRLoader installation failed. See Setup log: ' + ExpandConstant('{log}'));
     if not WriteTarget(TargetPage.Values[0]) then
       RaiseException('Could not save Altium installation location.');
   end;
@@ -123,7 +133,7 @@ begin
     Exit;
   end;
   if (Pos('"',Target) <> 0) or (not RunDeploy('Remove',Target)) then begin
-    MsgBox('Removal refused. Close Altium and check the installation manifest. User data is unchanged.', mbError, MB_OK);
+    MsgBox('Removal refused. Close Altium and check the installation manifest. Uninstall log: ' + ExpandConstant('{log}'), mbError, MB_OK);
     Exit;
   end;
   DeleteFile(TargetFile());

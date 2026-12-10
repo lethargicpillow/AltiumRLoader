@@ -185,6 +185,10 @@ try {
         }
     } finally {$sha.Dispose()}
 } finally {$check.Dispose()}
+# Bind the installer support directory to the exact payload manifest.
+# Never overlay a different payload (including a rebuilt same version).
+$payloadId=(Get-FileHash -LiteralPath (Join-Path $payload 'payload-manifest.json') -Algorithm SHA256).Hash.Substring(0,24).ToLowerInvariant()
+[IO.File]::WriteAllText((Join-Path $stage 'PayloadId.iss'),('#define PayloadId "'+$payloadId+'"'+[Environment]::NewLine),[Text.Encoding]::ASCII)
 & $Iscc ('/O'+$root) (Join-Path $stage 'Setup.iss')
 if($LASTEXITCODE -ne 0){throw 'Inno Setup compilation failed.'}
 $setup=Join-Path $root 'AltiumRLoader-1.0.1-Setup.exe'
