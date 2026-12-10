@@ -25,7 +25,7 @@ The binary release includes the Rust worker, native host and self-contained .NET
 
 ## Install
 
-1. Download `AltiumRLoader-1.0.0-Setup.exe` and `SHA256SUMS.txt` from [Releases](https://github.com/lethargicpillow/AltiumRLoader/releases).
+1. Download `AltiumRLoader-1.0.1-Setup.exe` and `SHA256SUMS.txt` from [Releases](https://github.com/lethargicpillow/AltiumRLoader/releases).
 2. Compare the SHA-256 hash of Setup with the published checksum.
 3. Close Altium and the SnapMagic browser helper. Run Setup and choose the Altium folder containing `X2.exe` (not its `System` subfolder).
 4. Start Altium normally and open **Panels → AltiumRLoader**.

@@ -16,7 +16,7 @@ if(!$Iscc){
     }
 }
 if(!$Iscc -or !(Test-Path -LiteralPath $Iscc -PathType Leaf)){throw 'Inno Setup ISCC.exe not found. Specify -Iscc with its full path.'}
-$root=Join-Path $OutputRoot ('AltiumRLoader-1.0.0-'+(Get-Date -Format yyyyMMdd-HHmmss)+'-'+[Guid]::NewGuid().ToString('N').Substring(0,6))
+$root=Join-Path $OutputRoot ('AltiumRLoader-1.0.1-'+(Get-Date -Format yyyyMMdd-HHmmss)+'-'+[Guid]::NewGuid().ToString('N').Substring(0,6))
 $stage=Join-Path $root 'stage'
 $payload=Join-Path $stage 'payload'
 $dest=Join-Path $payload 'build'
@@ -144,7 +144,7 @@ $sourceText="Corresponding source (GPLv3 with additional permission):`r`nhttps:/
 [IO.File]::WriteAllText((Join-Path $payload 'SOURCE.txt'),$sourceText)
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File -Force | ForEach-Object {@{path=$_.FullName.Substring($payload.Length+1);sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
 [IO.File]::WriteAllText((Join-Path $payload 'payload-manifest.json'),(ConvertTo-Json -InputObject $entries -Depth 3))
-$bundle=Join-Path $root 'AltiumRLoader-1.0.0-bundle.zip'
+$bundle=Join-Path $root 'AltiumRLoader-1.0.1-bundle.zip'
 # ZIP timestamps use the DOS date range (1980..2107). Some restored
 # compiler/runtime files carry earlier dates. Write entries explicitly,
 # using a fixed valid timestamp and including hidden files as well.
@@ -187,7 +187,7 @@ try {
 } finally {$check.Dispose()}
 & $Iscc ('/O'+$root) (Join-Path $stage 'Setup.iss')
 if($LASTEXITCODE -ne 0){throw 'Inno Setup compilation failed.'}
-$setup=Join-Path $root 'AltiumRLoader-1.0.0-Setup.exe'
+$setup=Join-Path $root 'AltiumRLoader-1.0.1-Setup.exe'
 if(!(Test-Path -LiteralPath $setup -PathType Leaf)){throw 'Setup.exe missing.'}
 $lines=@($setup,$bundle)|ForEach-Object {((Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant()+'  '+(Split-Path $_ -Leaf))}
 [IO.File]::WriteAllLines((Join-Path $root 'SHA256SUMS.txt'),[string[]]$lines,[Text.Encoding]::ASCII)

@@ -16,11 +16,12 @@ The packager requires a clean tracked tree and matching build revision. It stage
 
 ## Acceptance
 
-- Run Rust tests and build against the installed SDK. On a suitable elevated Windows test machine run `native-host/tests/Deploy.Tests.ps1`.
+- Run the production SamacSys symbol identity regression suite (included in Build.ps1), Rust tests and build against the installed SDK. On a suitable elevated Windows test machine run `native-host/tests/Deploy.Tests.ps1`.
 - Check the exact release files, manifest, embedded build identity and dependency notices, including self-contained .NET runtime packs. Confirm no user data or Altium SDK binaries are included.
 - Install/upgrade with Setup, check Help/build revision, then verify clean uninstall and reinstall. Ensure unrelated Altium files, per-user account, archive and projects remain unchanged.
 - Verify account sign-in, online Check, sign-out and persistence; no secrets in argv, settings or logs.
 - Test System, Direct and Manual HTTP/SOCKS5 including failed proxy; verify actual browser routing and retention of login. The connection test checks public SamacSys access, not all providers.
+- Verify sequential SamacSys imports including TPS92692PWPR, MCP4728-E/UN and LM3429MH/NOPB, and reject mismatched symbol identities.
 - Import SamacSys SMD/THT, missing/declared STEP, layer/coordinate correctness and cold PCB-server initialization; place and run ECO. Test SnapMagic IntLib, unavailable providers, cancellation and repeated archive acquisition.
 
 The native host runs inside Altium. Tests and build alone are not runtime acceptance. A failed upgrade after removal may require reinstalling a previously trusted bundle; there is no transactional rollback.
